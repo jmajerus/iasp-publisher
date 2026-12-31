@@ -19,19 +19,22 @@ export interface SignIn {
 export const SIGN_IN_PATH = "/sign-in";
 export const SIGN_OUT_PATH = "/sign-out";
 const COOKIE = "publisher_session";
-const YEAR = 365 * 24 * 60 * 60;
+const YEAR = 365 * 24 * 60 * 60; // in seconds
 // Not `Secure`: the site is on the local network, over plain HTTP, where a browser wouldn't keep such a cookie.
 const setCookie = (value: string, maxAge: number) => `${COOKIE}=${value}; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Lax`;
 
 export function keySignIn({ site, adminKey, authorName }: Pick<Settings, "site" | "adminKey" | "authorName">): SignIn {
-  // Made from the key, so that the cookie doesn't hold it and a new key signs every browser out.
-  const session = createHmac("sha256", adminKey).update(`iasp-publisher ${site}`).digest("hex");
+  // Signed with the key, so that the cookie doesn't hold it and a new key signs every browser out. The time it ends is
+  // in it, because a browser's own limit doesn't bind someone who copied it.
+  const session = (ends: string) => `${ends}.${createHmac("sha256", adminKey).update(`iasp-publisher ${site} ${ends}`).digest("hex")}`;
+  const now = () => Math.floor(Date.now() / 1000);
   return {
     person: (req) => {
-      const sent = (req.headers.cookie ?? "").split(";").map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`));
-      return sent && sameText(sent.slice(COOKIE.length + 1), session) ? authorName : null;
+      const sent = (req.headers.cookie ?? "").split(";").map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) ?? "";
+      const [ends] = sent.split(".");
+      return sameText(sent, session(ends)) && Number(ends) > now() ? authorName : null;
     },
-    cookie: (key) => (sameText(key, adminKey) ? setCookie(session, YEAR) : null),
+    cookie: (key) => (sameText(key, adminKey) ? setCookie(session(String(now() + YEAR)), YEAR) : null),
   };
 }
 

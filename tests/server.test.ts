@@ -55,7 +55,7 @@ describe("signing in", () => {
     const got = await post("/sign-in", { key: ` ${ADMIN_KEY}\n`, next: "/pieces/tides?version=1-a" });
     expect([got.status, got.headers.get("location")]).toEqual([303, "/pieces/tides?version=1-a"]);
     const cookie = got.headers.get("set-cookie")!;
-    expect(cookie).toMatch(/^publisher_session=[0-9a-f]{64}; Max-Age=31536000; Path=\/; HttpOnly; SameSite=Lax$/);
+    expect(cookie).toMatch(/^publisher_session=\d+\.[0-9a-f]{64}; Max-Age=31536000; Path=\/; HttpOnly; SameSite=Lax$/);
     expect(cookie).not.toContain(ADMIN_KEY);
 
     const page = await ask("/", { cookie: `other=1; ${cookie.split(";")[0]}` });
@@ -85,6 +85,16 @@ describe("signing in", () => {
     for (const key of [AGENT_KEY, ADMIN_KEY]) expect((await ask("/", { authorization: `Bearer ${key}` })).status).toBe(401);
   });
 
+  it("ends after a year, whatever the browser does with the cookie", async () => {
+    const [ends, signature] = signedIn.cookie.split("=")[1].split(".");
+    expect((await ask("/", { cookie: `publisher_session=${Number(ends) + 1}.${signature}` })).status).toBe(401);
+    const clock = vi.spyOn(Date, "now");
+    for (const [at, status] of [[Number(ends) - 1, 200], [Number(ends), 401]]) {
+      clock.mockReturnValue(at * 1000);
+      expect((await ask("/", signedIn)).status).toBe(status);
+    }
+  });
+
   it("goes on to an address of this site only", async () => {
     for (const next of ["https://other.example/", "//other.example", "/\\\\other.example", "/.//other.example", "javascript:alert(1)", "http://", ""]) {
       expect((await post("/sign-in", { key: ADMIN_KEY, next })).headers.get("location"), next).toBe("/");
@@ -96,6 +106,7 @@ describe("signing in", () => {
     const cases: [Record<string, string>, number][] = [
       [{ origin: `http://${host}` }, 303],
       [{ origin: "http://other.example" }, 403],
+      [{ origin: `https://${host}` }, 403],
       [{ origin: `http://${host}.other.example` }, 403],
       [{ origin: "http://127.0.0.1:1" }, 403],
       [{ origin: "null" }, 403],

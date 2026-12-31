@@ -35,8 +35,8 @@ export async function readBody(req: http.IncomingMessage, type: string, limit: n
 
 /** Browsers send Sec-Fetch-Site over HTTPS and to localhost only. On the local network, over plain HTTP, there is Origin. */
 const fromHere = (req: http.IncomingMessage) => {
-  const { "sec-fetch-site": from, origin = "", host } = req.headers;
-  const here = from === undefined ? URL.canParse(origin) && new URL(origin).host === host : from === "same-origin";
+  const { "sec-fetch-site": from, origin, host } = req.headers;
+  const here = from === undefined ? origin === `http://${host}` : from === "same-origin";
   if (!here) throw new BadRequest("Send this from the site's own form, in an up-to-date browser.", 403);
 };
 
