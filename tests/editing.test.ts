@@ -15,7 +15,7 @@ afterAll(() => servers.forEach((s) => s.close()));
 let db: DB;
 let port: number;
 let caller: Caller;
-const iasp = { preview: vi.fn<Iasp["preview"]>(), compare: vi.fn<Iasp["compare"]>(), element: vi.fn<Iasp["element"]>() };
+const iasp = { preview: vi.fn<Iasp["preview"]>(), compare: vi.fn<Iasp["compare"]>(), element: vi.fn<Iasp["element"]>(), saveDraft: vi.fn<Iasp["saveDraft"]>(), post: vi.fn<Iasp["post"]>() };
 
 const save = (piece: string, request: SaveRequest) => {
   const result = savePiece(db, piece, request, { name: "agent through claude.ai", kind: "agent" }, ["catalogue"]);
@@ -23,7 +23,7 @@ const save = (piece: string, request: SaveRequest) => {
   return result.version;
 };
 const start = async (targets = ["catalogue"]) => {
-  const server = createServer(db, { site: "essay", agentKey: null, targets, iaspMcp: null }, async () => caller, iasp).listen(0, "127.0.0.1");
+  const server = createServer(db, { site: "essay", agentKey: null, targets, iaspMcp: null, ghostDrafts: false }, async () => caller, iasp).listen(0, "127.0.0.1");
   servers.push(server);
   await once(server, "listening");
   port = (server.address() as AddressInfo).port;

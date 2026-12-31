@@ -15,6 +15,8 @@ export interface Settings {
   targets: string[];
   /** iasp-mcp's address, for previews, checks and comparisons; null leaves those out. */
   iaspMcp: string | null;
+  /** Whether sending a piece for review makes a draft on the Ghost site that iasp-mcp is set up for. */
+  ghostDrafts: boolean;
 }
 
 export class SettingsError extends Error {}
@@ -70,6 +72,10 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
     }
   }
 
+  const drafts = value("GHOST_DRAFTS") || "off";
+  if (drafts !== "on" && drafts !== "off") problems.push("GHOST_DRAFTS: 'on' or 'off'.");
+  if (drafts === "on" && !value("IASP_MCP_URL")) problems.push("GHOST_DRAFTS: iasp-mcp makes the drafts, so this needs IASP_MCP_URL.");
+
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets, iaspMcp };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets, iaspMcp, ghostDrafts: drafts === "on" };
 }
