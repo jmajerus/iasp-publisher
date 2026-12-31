@@ -93,7 +93,7 @@ function fromRow(row: unknown): FullVersion | null {
 }
 const detailsOf = ({ for: target, stage, csl, bibtex_content, credit }: Details): Details => ({ for: target, stage, csl, bibtex_content, credit });
 
-const NO_DETAILS: Details = { for: null, stage: null, csl: null, bibtex_content: null, credit: null };
+export const NO_DETAILS: Details = { for: null, stage: null, csl: null, bibtex_content: null, credit: null };
 
 const someone = z.string().regex(/\S/);
 /** Only the shape. provenance-mcp has the rules about what a credit may say. */

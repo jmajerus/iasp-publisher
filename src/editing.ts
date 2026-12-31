@@ -4,7 +4,7 @@ import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
 import { ELEMENT_PATH, type Iasp } from "./iasp.js";
 import { address, detailChanges, NOT_FOUND, type Page, page, problem, sourceChanges, previewOf, textarea } from "./pages.js";
-import { currentVersion, type Details, type FullVersion, getVersion, PIECE_NAME, type SaveRequest, SaveError, savePiece } from "./pieces.js";
+import { NO_DETAILS, currentVersion, type Details, type FullVersion, getVersion, PIECE_NAME, type SaveRequest, SaveError, savePiece } from "./pieces.js";
 import type { Settings } from "./settings.js";
 import { titleOf } from "./title.js";
 
@@ -108,7 +108,7 @@ ${more.below}`;
   const base = piece ? getVersion(db, piece, f.base_version) : null;
   try {
     const request = requestOf(f, base);
-    if (sent.get("do") === "preview") return answer(200, f, { below: await previewOf(iasp, request.source, f.stage || null) });
+    if (sent.get("do") === "preview") return answer(200, f, { below: await previewOf(iasp, request.source, { ...NO_DETAILS, ...base, ...request }) });
     if (!request.source.trim()) throw new SaveError("There is no text to save.");
     // A version that isn't there is passed on as it is, to be refused.
     const result = savePiece(db, name, { ...request, base_version: piece ? f.base_version : null }, { name: person, kind: "person" }, targets);
