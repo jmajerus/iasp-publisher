@@ -1,10 +1,21 @@
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { type DB, schemaVersion } from "./db.js";
 import type { Settings } from "./settings.js";
 import { type SignIn, SignInError } from "./sign-in.js";
 
-const { version: RELEASE } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+/** What tools/deploy.mjs wrote about this release; null when run from a checkout. */
+export interface Release {
+  id: string;
+  branch: string;
+  commit: string;
+  dirty: boolean;
+}
+function readRelease(): Release | null {
+  const file = new URL("../release.json", import.meta.url);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Release) : null;
+}
+const RELEASE = readRelease();
 
 const HEADERS = {
   "cache-control": "no-store",

@@ -1,0 +1,22 @@
+[Unit]
+Description=iasp-publisher: essays or blog posts, from draft to Ghost
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=publisher
+Group=publisher
+EnvironmentFile=/etc/iasp-publisher/env
+WorkingDirectory=/opt/iasp-publisher/current
+ExecStart=/usr/bin/node dist/main.js serve
+Restart=on-failure
+RestartSec=5
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/iasp-publisher
+
+[Install]
+WantedBy=multi-user.target

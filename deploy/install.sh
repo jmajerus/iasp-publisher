@@ -1,0 +1,106 @@
+#!/bin/bash
+# Installs one release from the archive tools/deploy.mjs sent, as root: install.sh <release id> <archive>.
+#
+# The app is stopped before the database is backed up, and the new release is first tried on a port that only this
+# machine reaches, so nothing can be saved until it has answered. If any step fails, the previous release comes back,
+# with the backup when the schema had changed. The failed release's database is kept beside it.
+set -euo pipefail
+umask 027
+id=$1
+archive=$2
+base=/opt/iasp-publisher
+state=/var/lib/iasp-publisher
+settings=/etc/iasp-publisher/env
+release=$base/releases/$id
+trial_port=18000
+
+[ -f "$settings" ] || { echo "This instance has no settings yet: run the deploy with --settings first." >&2; exit 1; }
+set -a; . "$settings"; set +a
+
+# The CLI of the release in $1, as the app's own user.
+cli() { local from=$1; shift; (cd "$from" && runuser -u publisher -- node dist/main.js "$@"); }
+
+# Waits for /health on port $1 to name release $2, for as long as process $3 runs when one is given.
+healthy() {
+  local answer=""
+  for _ in $(seq 1 20); do
+    answer=$(curl -s -m 5 "http://127.0.0.1:$1/health" || true)
+    case $answer in *'"ok":true'*"\"id\":\"$2\""*) return 0 ;; esac
+    [ -z "${3:-}" ] || kill -0 "$3" 2>/dev/null || break
+    sleep 0.5
+  done
+  echo "Port $1 answered: ${answer:-nothing}" >&2
+  return 1
+}
+
+install_units() {
+  install -m 0644 "$1"/deploy/*.service "$1"/deploy/*.timer /etc/systemd/system/
+  install -m 0755 "$1/deploy/iasp-publisher" /usr/local/bin/iasp-publisher
+  systemctl daemon-reload
+}
+
+mkdir "$release"
+tar xzf "$archive" -C "$release"
+rm -f "$archive"
+(cd "$release" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
+chown -R root:publisher "$release"
+
+previous=$(readlink "$base/current" || true)
+backup=""
+schema=""
+trial=""
+
+roll_back() {
+  local status=$?
+  trap - EXIT
+  set +e
+  echo "The deploy failed." >&2
+  [ -z "$trial" ] || kill "$trial" 2>/dev/null
+  systemctl stop iasp-publisher.service 2>/dev/null
+  journalctl -u iasp-publisher.service -n 20 --no-pager 2>/dev/null
+  if [ -n "$backup" ] && [ "$(cli "$release" schema 2>/dev/null)" != "$schema" ]; then
+    for end in "" -wal -shm; do [ ! -e "$PUBLISHER_DB$end" ] || mv "$PUBLISHER_DB$end" "$PUBLISHER_DB.failed-$id$end"; done
+    if ! install -o publisher -g publisher -m 0640 "$backup" "$PUBLISHER_DB"; then
+      echo "The backup $backup could not be put back, so the app is left stopped." >&2
+      exit "$status"
+    fi
+    echo "The database is back as it was. The failed release's is $PUBLISHER_DB.failed-$id." >&2
+  fi
+  if [ -n "$previous" ]; then
+    ln -sfn "$previous" "$base/current"
+    install_units "$previous"
+    systemctl start iasp-publisher.service
+    if healthy "$PUBLISHER_PORT" "$(basename "$previous")"; then echo "Release $(basename "$previous") is running again." >&2
+    else echo "Release $(basename "$previous") did not come back: see journalctl -u iasp-publisher." >&2; fi
+  fi
+  rm -rf "$release"
+  exit "$status"
+}
+trap roll_back EXIT
+
+systemctl stop iasp-publisher.service 2>/dev/null || true
+if [ -e "$PUBLISHER_DB" ]; then
+  schema=$(cli "$release" schema)
+  backup=$(cli "$release" backup "$state/backups" --name "before-$id")
+  echo "Backed up to $backup."
+fi
+migrated=$(cli "$release" migrate) # on a line of its own: inside echo, a failure would be ignored
+echo "The database has schema $migrated."
+
+(cd "$release" && PUBLISHER_HOST=127.0.0.1 PUBLISHER_PORT=$trial_port exec setpriv --reuid=publisher --regid=publisher --init-groups node dist/main.js serve) &
+trial=$!
+healthy "$trial_port" "$id" "$trial"
+kill "$trial"
+wait "$trial"
+trial=""
+
+ln -sfn "$release" "$base/current"
+install_units "$release"
+systemctl enable --quiet iasp-publisher.service iasp-publisher-backup.timer
+systemctl start iasp-publisher.service iasp-publisher-backup.timer
+healthy "$PUBLISHER_PORT" "$id"
+trap - EXIT
+
+echo "$PUBLISHER_SITE is running release $id."
+# Keep this release and the two before it.
+ls -1d "$base"/releases/* | sort | head -n -3 | xargs -r rm -rf

@@ -122,7 +122,7 @@ describe("signing in", () => {
 describe("the server", () => {
   it("answers /health without a sign-in", async () => {
     const health = await get("/health");
-    expect([health.status, JSON.parse(health.text)]).toEqual([200, { ok: true, site: "essays", release: expect.any(String), schema: 1 }]);
+    expect([health.status, JSON.parse(health.text)]).toEqual([200, { ok: true, site: "essays", release: null, schema: 1 }]);
     expect((await get("/health", undefined, { method: "HEAD" })).text).toBe("");
     expect((await get("/health", undefined, { method: "POST" })).status).toBe(405);
     expect((await get("/", await token(), { method: "POST" })).status).toBe(405);
@@ -140,7 +140,7 @@ describe("the server", () => {
 
   it("starts from its settings, and closes its database when told to stop", async () => {
     const folder = mkdtempSync(join(tmpdir(), "iasp-publisher-"));
-    const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts", "serve"], {
       env: { PATH: process.env.PATH, ...ENV, PUBLISHER_DB: join(folder, "essays.db"), PUBLISHER_PORT: "0" },
       stdio: ["ignore", "ignore", "pipe"],
     });

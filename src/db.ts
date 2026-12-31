@@ -56,6 +56,9 @@ export function migrate(db: DB): void {
   }).immediate();
 }
 
+/** A database that is there already, as it is: whatever its schema, and without changing it. */
+export const openExisting = (path: string): DB => new Database(path, { fileMustExist: true, timeout: 5000 });
+
 export function openDb(path: string): DB {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { timeout: 5000 });
