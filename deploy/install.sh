@@ -4,6 +4,9 @@
 # The app is stopped before the database is backed up, and the new release is first tried on a port that only this
 # machine reaches, so nothing can be saved until it has answered. If any step fails, the previous release comes back,
 # with the backup when the schema had changed. The failed release's database is kept beside it.
+#
+# Whatever changes the database, the settings or the release first locks the folder /etc/iasp-publisher: this script,
+# a restore, new settings, and every backup. So no two of them ever run at the same time.
 set -euo pipefail
 umask 027
 id=$1
@@ -14,11 +17,13 @@ settings=/etc/iasp-publisher/env
 release=$base/releases/$id
 trial_port=18000
 trap 'rm -f "$archive"' EXIT
+# A connection that drops ends the deploy like any failure, by way of the EXIT trap.
+trap 'exit 1' HUP INT TERM PIPE
 
 [ -f "$settings" ] || { echo "This instance has no settings yet: run the deploy with --settings first." >&2; exit 1; }
-# Held until this script ends, roll-back included. A restore takes the same lock.
-exec 9>/run/iasp-publisher.lock
-flock -n 9 || { echo "Another deploy or restore is running on this container." >&2; exit 1; }
+# Held until this script ends, roll-back included.
+exec 9< /etc/iasp-publisher
+flock -w 60 9 || { echo "Another deploy, restore or backup is running on this container." >&2; exit 1; }
 
 # The CLI of the release in $1, as the app's own user. The settings are never read by this shell, which is root's.
 cli() { local from=$1; shift; (cd "$from" && runuser -u publisher -- node --env-file="$settings" dist/main.js "$@"); }
@@ -42,8 +47,19 @@ install_units() {
   systemctl daemon-reload
 }
 
+# Stops the app, and fails unless it really has: whatever follows touches the database.
+stop_app() {
+  local state pid
+  systemctl stop iasp-publisher.service 2>/dev/null || true # fails too where the app isn't installed yet
+  state=$(systemctl show --property=ActiveState --value iasp-publisher.service)
+  pid=$(systemctl show --property=MainPID --value iasp-publisher.service)
+  case $state:$pid in inactive:0 | failed:0) return 0 ;; esac
+  echo "The app doesn't stop (it is ${state:-in an unknown state}, process ${pid:-unknown})." >&2
+  return 1
+}
+
+mkdir "$release" # fails if there is one of that name, which then isn't this script's to remove
 trap 'rm -rf "$archive" "$release"' EXIT
-mkdir "$release"
 tar xzf "$archive" -C "$release"
 rm -f "$archive"
 (cd "$release" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
@@ -69,10 +85,14 @@ stop_trial() {
 roll_back() {
   local status=$?
   trap - EXIT
+  trap '' HUP INT TERM PIPE # nothing may cut this short
   set +e
   echo "The deploy failed." >&2
   stop_trial
-  systemctl stop iasp-publisher.service 2>/dev/null
+  if ! stop_app; then
+    echo "So nothing was put back. The release is $release, and the backup is ${backup:-not made yet}. Deploy again once it has stopped." >&2
+    exit "$status"
+  fi
   journalctl -u iasp-publisher.service -n 20 --no-pager 2>/dev/null
   if [ -n "$backup" ] && [ "$(cli "$release" schema 2>/dev/null)" != "$schema" ]; then
     for end in "" -wal -shm; do [ ! -e "$database$end" ] || mv "$database$end" "$database.failed-$id$end"; done
@@ -88,13 +108,16 @@ roll_back() {
     systemctl start iasp-publisher.service
     if healthy "$port" "$(basename "$previous")"; then echo "Release $(basename "$previous") is running again." >&2
     else echo "Release $(basename "$previous") did not come back: see journalctl -u iasp-publisher." >&2; fi
+  else
+    systemctl disable --quiet --now iasp-publisher.service iasp-publisher-backup.timer 2>/dev/null
+    rm -f "$base/current"
   fi
   rm -rf "$release"
   exit "$status"
 }
 trap roll_back EXIT
 
-systemctl stop iasp-publisher.service iasp-publisher-backup.service 2>/dev/null || true
+stop_app
 if [ -e "$database" ]; then
   schema=$(cli "$release" schema)
   backup=$(cli "$release" backup "$state/backups" --name "before-$id")
@@ -116,5 +139,7 @@ healthy "$port" "$id"
 trap - EXIT
 
 echo "$site is running release $id."
-# Keep this release and the two before it.
-ls -1d "$base"/releases/* | sort | head -n -3 | xargs -r rm -rf
+# Keep this release, the one it replaced, and the newest other one. A name has the time of the computer that sent it,
+# so the order of names alone could take the running one for the oldest.
+others=$(ls -1d "$base"/releases/* | grep -vxF -e "$release" -e "${previous:-$release}" || true) # none is no failure
+sort <<< "$others" | head -n -1 | xargs -r rm -rf

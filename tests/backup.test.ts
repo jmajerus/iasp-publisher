@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -48,6 +48,12 @@ describe("backUp", () => {
     await expect(backUp(path, backups, { keep: 0 })).rejects.toThrow("at least one");
   });
 
+  it("never removes the backup it has just made, whatever its name sorts as", async () => {
+    openDb(path).close();
+    for (const name of ["before-2027a", "before-2027b", "before-2019"]) await backUp(path, backups, { name, keep: 2 });
+    expect(readdirSync(backups)).toContain("before-2019.db");
+  });
+
   it("copies an older schema as it is", async () => {
     const old = new Database(path);
     old.exec("CREATE TABLE t (x)");
@@ -72,12 +78,31 @@ describe("backUp", () => {
     expect(readdirSync(backups)).toEqual(["nightly-2027-01-02.db"]);
   });
 
-  it("clears away what a backup that was cut off left", async () => {
+  it("lets others be made at the same time", async () => {
+    const live = openDb(path);
+    for (let i = 0; i < 40; i++) savePiece(live, `piece-${i}`, { base_version: null, source: `${i} `.repeat(3000) }, ana);
+    const today = new Date("2027-01-02T00:00:00Z");
+    const files = await Promise.all([...["before-a", "before-b", "before-c"].map((name) => backUp(path, backups, { name })), backUp(path, backups, { today }), backUp(path, backups, { today })]);
+    live.close();
+    expect(readdirSync(backups).sort()).toEqual(["before-a.db", "before-b.db", "before-c.db", "nightly-2027-01-02.db"]);
+    for (const file of files) {
+      const copy = openExisting(file);
+      expect(currentVersion(copy, "piece-39")!.source).toHaveLength(9000);
+      copy.close();
+    }
+  });
+
+  it("clears away what a backup that was cut off left, and not one being made", async () => {
     openDb(path).close();
     await backUp(path, backups, { today: new Date("2027-01-02T00:00:00Z") });
-    for (const left of ["nightly-2027-01-01.db.partial", "before-x.db.partial-journal"]) writeFileSync(join(backups, left), "half");
+    const long = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    for (const left of ["nightly-2027-01-01.db.partial", "before-x.db.partial-journal", "before-x.db.0a1b2c.partial"]) {
+      writeFileSync(join(backups, left), "half");
+      utimesSync(join(backups, left), long, long);
+    }
+    writeFileSync(join(backups, "before-y.db.3d4e5f.partial"), "half");
     await backUp(path, backups, { today: new Date("2027-01-03T00:00:00Z") });
-    expect(readdirSync(backups).sort()).toEqual(["nightly-2027-01-02.db", "nightly-2027-01-03.db"]);
+    expect(readdirSync(backups).sort()).toEqual(["before-y.db.3d4e5f.partial", "nightly-2027-01-02.db", "nightly-2027-01-03.db"]);
   });
 
   it("doesn't make a database where there is none", async () => {

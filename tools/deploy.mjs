@@ -2,6 +2,7 @@
 // Sets up and deploys one instance of this app, each in its own container. It needs key-based SSH to the container and
 // passwordless sudo there.
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -44,6 +45,8 @@ async function sendSettings(instance, host) {
     host,
     `set -euo pipefail
 umask 027
+exec 9< /etc/iasp-publisher # the lock that install.sh describes
+flock -w 60 9 || { echo "A deploy, restore or backup is running on this container." >&2; exit 1; }
 cat > /etc/iasp-publisher/env.new
 chown root:publisher /etc/iasp-publisher/env.new
 mv /etc/iasp-publisher/env.new /etc/iasp-publisher/env
@@ -58,7 +61,8 @@ function deploy(host) {
   run("npm", ["test"]);
   rmSync(join(root, "dist"), { recursive: true, force: true });
   run("npm", ["run", "build"]);
-  const id = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  // The random part keeps apart two deploys that start in the same second.
+  const id = `${new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomBytes(3).toString("hex")}`;
   const work = mkdtempSync(join(tmpdir(), "iasp-publisher-deploy-"));
   try {
     const release = { id, branch: git("rev-parse", "--abbrev-ref", "HEAD"), commit: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain") !== "" };

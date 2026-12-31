@@ -1,10 +1,14 @@
-import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { type DB, openExisting } from "./db.js";
 
 const NIGHTLY = /^nightly-\d{4}-\d\d-\d\d\.db$/;
 const BEFORE_DEPLOY = /^before-[\w-]+\.db$/;
+const PARTIAL = /^(?:nightly|before)-.*\.db\.(?:[0-9a-f]+\.)?partial(?:-wal|-shm|-journal)?$/;
+/** A backup being made is written to all the time, so one untouched for this long was cut off. */
+const ABANDONED_MS = 60 * 60 * 1000;
 
 /**
  * A copy of the whole database as one file, checked before it takes its name. The app may go on saving meanwhile.
@@ -16,12 +20,13 @@ export async function backUp(path: string, folder: string, { name, keep = 14, to
   if (!Number.isInteger(keep) || keep < 1) throw new Error("Keep at least one backup.");
   mkdirSync(folder, { recursive: true });
   const target = join(folder, file);
-  const partial = `${target}.partial`;
+  // A name of its own, so that another backup made at the same time isn't written over or removed.
+  const partial = `${target}.${randomBytes(6).toString("hex")}.partial`;
   // Any left by a backup that was cut off would add up: each is a whole database.
-  const clear = () => {
-    for (const f of readdirSync(folder)) if (/^(?:nightly|before)-.*\.db\.partial(?:-wal|-shm|-journal)?$/.test(f)) rmSync(join(folder, f), { force: true });
-  };
-  clear();
+  for (const f of readdirSync(folder).filter((f) => PARTIAL.test(f))) {
+    const written = statSync(join(folder, f), { throwIfNoEntry: false })?.mtimeMs;
+    if (written !== undefined && Date.now() - written > ABANDONED_MS) rmSync(join(folder, f), { force: true });
+  }
   try {
     const db = openExisting(path);
     try {
@@ -38,11 +43,13 @@ export async function backUp(path: string, folder: string, { name, keep = 14, to
     }
     renameSync(partial, target);
   } finally {
-    clear();
+    for (const end of ["", "-wal", "-shm", "-journal"]) rmSync(partial + end, { force: true });
   }
 
   for (const kind of [NIGHTLY, BEFORE_DEPLOY]) {
-    for (const old of readdirSync(folder).filter((f) => kind.test(f)).sort().slice(0, -keep)) rmSync(join(folder, old));
+    const old = readdirSync(folder).filter((f) => kind.test(f)).sort().slice(0, -keep);
+    // Never this one: its name has the time of the computer a deploy came from, whose clock may be behind.
+    for (const f of old) if (f !== file) rmSync(join(folder, f), { force: true });
   }
   return target;
 }

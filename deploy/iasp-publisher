@@ -1,15 +1,14 @@
 #!/bin/bash
 # The app's commands on its own server, run as its user with its settings: iasp-publisher backup <folder>, and
 #   iasp-publisher restore <backup file>
-# which puts a backup in place of the database, and keeps the one it replaces beside it.
+# which puts a backup in place of the database, and keeps the one it replaces beside it. Each waits for a deploy, or for
+# another of these, to end: see the lock in install.sh.
 set -euo pipefail
 if [ "$(id -u)" -ne 0 ]; then exec sudo "$0" "$@"; fi
-if [ "${1:-}" = restore ]; then
-  backup=$(realpath -e "${2:?Give the backup file}")
-  # Held until this script ends. A deploy takes the same lock.
-  exec 9>/run/iasp-publisher.lock
-  flock -n 9 || { echo "Another deploy or restore is running on this container." >&2; exit 1; }
-fi
+if [ "${1:-}" = restore ]; then backup=$(realpath -e "${2:?Give the backup file}")
+elif [ "${1:-}" = backup ] && [ -n "${2:-}" ]; then set -- backup "$(realpath -m -- "$2")" "${@:3}"; fi
+exec 9< /etc/iasp-publisher
+flock -w 60 9 || { echo "Another deploy, restore or backup is running on this container." >&2; exit 1; }
 cd /opt/iasp-publisher/current
 cli() { runuser -u publisher -- node --env-file=/etc/iasp-publisher/env dist/main.js "$@"; }
 
@@ -18,14 +17,43 @@ if [ "${1:-}" != restore ]; then cli "$@"; exit; fi
 values=$(cli settings)
 { read -r database; read -r port; } <<< "$values"
 ready="$database.restoring"
-trap 'rm -f "$ready" "$ready-wal" "$ready-shm"' EXIT
+aside="$database.replaced-$(date -u +%Y%m%d-%H%M%S)"
+swapping=""
+
+# Stops the app, and fails unless it really has: whatever follows touches the database.
+stop_app() {
+  local state pid
+  systemctl stop iasp-publisher.service 2>/dev/null || true # fails too where the app isn't installed yet
+  state=$(systemctl show --property=ActiveState --value iasp-publisher.service)
+  pid=$(systemctl show --property=MainPID --value iasp-publisher.service)
+  case $state:$pid in inactive:0 | failed:0) return 0 ;; esac
+  echo "The app doesn't stop (it is ${state:-in an unknown state}, process ${pid:-unknown})." >&2
+  return 1
+}
+
+finish() {
+  local status=$?
+  trap - EXIT
+  trap '' HUP INT TERM PIPE # nothing may cut this short
+  set +e
+  if [ -n "$swapping" ]; then
+    for end in "" -wal -shm; do [ ! -e "$aside$end" ] || mv "$aside$end" "$database$end"; done
+    systemctl start iasp-publisher.service
+    echo "The restore failed. The database is as it was." >&2
+  fi
+  rm -f "$ready" "$ready-wal" "$ready-shm"
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM PIPE
 install -o publisher -g publisher -m 0640 "$backup" "$ready"
 # Checked, and brought to this release's schema, before the app is touched. The environment wins over the settings file.
 PUBLISHER_DB=$ready cli migrate >/dev/null
-aside="$database.replaced-$(date -u +%Y%m%d-%H%M%S)"
-systemctl stop iasp-publisher.service iasp-publisher-backup.service
+swapping=yes
+stop_app
 for end in "" -wal -shm; do [ ! -e "$database$end" ] || mv "$database$end" "$aside$end"; done
 mv "$ready" "$database"
+swapping=""
 systemctl start iasp-publisher.service
 for _ in $(seq 1 20); do
   if curl -sf -m 5 "http://127.0.0.1:$port/health"; then
