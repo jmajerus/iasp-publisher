@@ -11,8 +11,8 @@ The commands below need SSH to `authoring` on the container with a key, and pass
 
 ## Setting one up
 
-1. `npm run deploy -- essay --provision` installs Node and makes the app's user and folders.
-2. Copy `.env.example` to `.env.essay` and fill it in. On a container, use `PUBLISHER_DB=/var/lib/iasp-publisher/publisher.db` and `PUBLISHER_HOST=0.0.0.0`. Git ignores this file.
+1. `npm run deploy -- essay --provision` installs Node and SQLite, and makes the app's user and folders.
+2. Copy `.env.example` to `.env.essay` and fill it in. The database, host and port are the same on every container and don't need setting. Git ignores this file.
    For agents to reach it, make a key with `openssl rand -hex 32` and set it as `PUBLISHER_AGENT_KEY`. The same key goes in iasp-mcp's settings for this site.
 3. `npm run deploy -- essay --settings` checks the settings and sends them.
 4. `npm run deploy -- essay` installs the first release.
@@ -20,35 +20,21 @@ The commands below need SSH to `authoring` on the container with a key, and pass
 
 ## Deploying
 
-`npm run deploy -- essay` runs the tests, then sends the checkout. On the container it:
+`npm run deploy -- essay` runs the tests, then sends the checkout. On the container it stops the app, copies the database to `publisher.db.before-deploy`, starts the new release, and waits for `/health` to name it.
 
-1. stops the app and backs up the database
-2. checks the database and brings it up to the new schema
-3. starts the new release on a port that only the container reaches, and waits for `/health` to name that release
-4. switches over, and checks `/health` again
+If it doesn't answer, the previous release starts again. If that one can't open the database, because the new release had upgraded it, the copy is put back.
 
-Deploys, restores, backups and new settings never overlap on a container. One that finds another running waits for up to a minute, and then gives up. The nightly backup waits for up to 15 minutes.
-
-If any step fails, the previous release starts again. If the schema had changed, the backup is put back, and the failed release's database is kept as `publisher.db.failed-<release>`. If the app can't be stopped, the database isn't touched, and the script says where everything is. Three releases are kept, the running one and the one before it always among them.
+Only one deploy or settings update runs at a time on a container; a second is refused. Once started, a deploy finishes even if the connection drops.
 
 ## Backups
 
-| Copy | When | Where |
-|---|---|---|
-| `nightly-<date>.db` | Every night at 03:50 UTC, the last 14 | `/var/lib/iasp-publisher/backups` |
-| `before-<release>.db` | At each deploy, the last 14 | The same folder |
-| The whole container | As scheduled in Proxmox Backup Server | Outside the container |
+Proxmox Backup Server backs up each container on its schedule, and can restore the whole container or single files from it. The app makes no backups of its own. Whatever was saved since the last backup is lost with the container, so that schedule sets how much that can be.
 
-Each database backup is one file, checked before it replaces anything.
-
-To restore one, on the container:
+To copy the database by hand, while the app runs:
 
 ```bash
-sudo ls /var/lib/iasp-publisher/backups
-iasp-publisher restore /var/lib/iasp-publisher/backups/nightly-2026-12-31.db
+sudo -u publisher sqlite3 /var/lib/iasp-publisher/publisher.db ".backup '/var/lib/iasp-publisher/copy.db'"
 ```
-
-The backup is checked and brought up to date before the app stops. The database it replaces is kept as `publisher.db.replaced-<time>`. If the app doesn't answer on the restored one, the old one is put back, and the restored one is kept as `publisher.db.failed-<time>`. These kept copies are never removed automatically.
 
 ## Files on a container
 
