@@ -2,9 +2,10 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type http from "node:http";
 import { z } from "zod";
 import { BadRequest, readBody } from "./body.js";
-import { CLIENT, saveForAgent, type Stamp } from "./crediting.js";
+import { CLIENT, saveForAgent } from "./crediting.js";
 import type { DB } from "./db.js";
 import { approvedVersion, listReviews, requestedChanges, stateOf } from "./reviews.js";
+import type { Provenance } from "./provenance.js";
 import type { Settings } from "./settings.js";
 import { currentVersion, getVersion, listPieces, listVersions, SaveError } from "./pieces.js";
 
@@ -75,7 +76,7 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 
 const SAVE_STATUS = { saved: 201, unchanged: 200, stale: 409, "bad-changes": 422 } as const;
 
-export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick<Settings, "site" | "agentKey" | "targets">, stamp: Stamp | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
+export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick<Settings, "site" | "agentKey" | "targets">, provenance: Provenance | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
   // One answer for every reason, so that it helps nobody who is guessing.
   if (!key || fromOutside(req) || !hasKey(req, key)) return refusal(401, "This address is for iasp-mcp, with this site's key.");
   const address = /^pieces(?:\/([^/]+)(\/versions)?)?$/.exec(url.pathname.slice(AGENT_API.length));
@@ -101,7 +102,7 @@ export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick
     }
     if (req.method === "POST" && name && !versionsOnly) {
       const { saved_by, client, ...request } = parsed(SAVE, await readJson(req));
-      const result = await saveForAgent(db, stamp, name, request, saved_by, client, targets);
+      const result = await saveForAgent(db, provenance, name, request, saved_by, client, targets);
       return { status: SAVE_STATUS[result.result], body: { site, name, ...result } };
     }
     return refusal(405, "Use GET to read, or POST to save a piece.");

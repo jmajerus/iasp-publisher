@@ -1,12 +1,13 @@
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { AGENT_API, answerAgent } from "./agent-api.js";
-import { type Stamp, stampsAt } from "./crediting.js";
+import { CREDIT_PREVIEW_PATH, creditPage, creditPreview } from "./credit-page.js";
 import { type DB, schemaVersion } from "./db.js";
 import { BadRequest } from "./body.js";
 import { editingPage } from "./editing.js";
 import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
 import { readingPage } from "./pages.js";
+import { type Provenance, PROVENANCE_ELEMENT_PATH, provenanceAt } from "./provenance.js";
 import { reviewPage } from "./reviewing.js";
 import type { Settings } from "./settings.js";
 import { type SignIn, SignInError } from "./sign-in.js";
@@ -27,7 +28,7 @@ const RELEASE = readRelease();
 // A preview, in its frame, keeps to this policy too: that is what the data: images and fonts are for.
 const HEADERS = {
   "cache-control": "no-store",
-  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "referrer-policy": "same-origin",
   "x-content-type-options": "nosniff",
 };
@@ -53,7 +54,7 @@ function health(db: DB, site: string): { status: number; body: object } {
   }
 }
 
-export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "provenanceMcp" | "ghostDrafts">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp), stamp: Stamp | null = stampsAt(settings.provenanceMcp)): http.Server {
+export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "provenanceMcp" | "ghostDrafts">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp), provenance: Provenance | null = provenanceAt(settings.provenanceMcp)): http.Server {
   const { site } = settings;
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const target = req.url ?? "/";
@@ -70,7 +71,7 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     }
 
     if (path.startsWith(AGENT_API)) {
-      const { status, body } = await answerAgent(db, settings, stamp, req, url);
+      const { status, body } = await answerAgent(db, settings, provenance, req, url);
       return sendJson(req, res, status, body);
     }
 
@@ -78,10 +79,21 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     const caller = await signIn(req);
     if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
     if (reading || req.method === "POST") {
-      const form = (await editingPage(db, settings, caller.name, iasp, req, url)) ?? (await reviewPage(db, settings, caller.name, iasp, stamp, req, url));
+      const form =
+        (await editingPage(db, settings, caller.name, iasp, req, url)) ??
+        (await creditPage(db, settings, caller.name, provenance, req, url)) ??
+        (await reviewPage(db, settings, caller.name, iasp, provenance, req, url));
       if (form) return send(req, res, form.status, "html", form.body, { ...(form.location && { location: form.location }), ...(form.cache && { "cache-control": form.cache }) });
     }
+    if (path === CREDIT_PREVIEW_PATH && req.method === "POST") {
+      const { status, body } = await creditPreview(provenance, caller.name, req);
+      return sendJson(req, res, status, body);
+    }
     if (!reading) return wrongMethod();
+    if (path === PROVENANCE_ELEMENT_PATH) {
+      const script = await provenance?.element();
+      return script ? send(req, res, 200, "script", script) : sendJson(req, res, 502, { error: "provenance-mcp can't be reached right now." });
+    }
     if (path === ELEMENT_PATH) {
       const got = await iasp.element();
       return "answer" in got ? send(req, res, 200, "script", got.answer) : sendJson(req, res, 502, { error: got.problem });

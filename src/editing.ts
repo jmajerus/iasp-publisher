@@ -2,7 +2,7 @@ import type http from "node:http";
 import { readForm } from "./body.js";
 import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
-import type { Iasp } from "./iasp.js";
+import { ELEMENT_PATH, type Iasp } from "./iasp.js";
 import { address, detailChanges, NOT_FOUND, type Page, page, problem, sourceChanges, previewOf, textarea } from "./pages.js";
 import { currentVersion, type Details, type FullVersion, getVersion, PIECE_NAME, type SaveRequest, SaveError, savePiece } from "./pieces.js";
 import type { Settings } from "./settings.js";
@@ -98,7 +98,7 @@ ${more.above}
 ${form(f, { piece, targets, save: more.save })}
 ${more.below}`;
     // Kept by the browser, so that going back to the form after a failed save brings the person's text back.
-    return { status, body: page(site, person, title, body, true), cache: "private, no-cache" };
+    return { status, body: page(site, person, title, body, ELEMENT_PATH), cache: "private, no-cache" };
   };
   if (req.method !== "POST") return answer(200, fieldsOf(piece ?? "", current));
 

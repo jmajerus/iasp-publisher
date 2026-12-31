@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DB } from "./db.js";
-import { creditProblem, currentVersion, type Details, type Saver, savePiece, type SaveRequest, type SaveResult, sourceAfter } from "./pieces.js";
+import { currentVersion, type Details, type Saver, savePiece, type SaveRequest, type SaveResult, sourceAfter } from "./pieces.js";
+import type { Provenance } from "./provenance.js";
 
 /**
  * Crediting the agent that wrote. provenance-mcp knows which AI system a client belongs to, and adds it to a piece's
@@ -20,36 +21,10 @@ export const CLIENT = z.object({
 export type Client = z.infer<typeof CLIENT>;
 
 type Credit = Details["credit"];
-/** The credit with the client's system in it, or null when provenance-mcp can't say now. */
-export type Stamp = (credit: Credit, client: Client, signal: AbortSignal) => Promise<Credit>;
+type Stamper = Pick<Provenance, "stamp">;
 
 /** For all the stamps of one save together: iasp-mcp waits 15 seconds for the save. */
 const TIMEOUT_MS = 5_000;
-
-/** Null when the site isn't set up to credit agents. */
-export const stampsAt = (base: string | null): Stamp | null =>
-  base === null
-    ? null
-    : async (credit, client, signal) => {
-        try {
-          const res = await fetch(`${base}/api/stamp`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            // The form Concept Clusters keeps its essays' credits in.
-            body: JSON.stringify({ app: "iasp-publisher", tool: "save_piece", creditWorthy: true, mixedDefault: "aiPrimary", modelForm: "label", storeKind: true, provenance: credit ?? {}, frame: client }),
-            redirect: "error",
-            signal,
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-          const answer = ((await res.json()) as { provenance?: unknown } | null)?.provenance;
-          const problem = creditProblem(answer);
-          if (problem) throw new Error(problem);
-          return answer as Credit;
-        } catch (error) {
-          console.error("provenance-mcp (/api/stamp):", error);
-          return null;
-        }
-      };
 
 /** Concept Clusters' measure of a substantial change to a text. */
 const SUBSTANTIAL = 200;
@@ -83,11 +58,11 @@ export const waitingCredits = (db: DB, piece: string): Waiting[] =>
   ).map((row) => ({ ...row, client: JSON.parse(row.client) as Client }));
 
 /** Adds each client to the credit in turn, and stops at the first that can't be added. */
-async function stampAll(stamp: Stamp, credit: Credit, clients: Client[]): Promise<{ credit: Credit; done: number }> {
+async function stampAll(provenance: Stamper, credit: Credit, clients: Client[]): Promise<{ credit: Credit; done: number }> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let done = 0;
   for (const client of clients) {
-    const next = await stamp(credit, client, signal);
+    const next = await provenance.stamp(credit, client, signal);
     if (!next) break;
     credit = next;
     done++;
@@ -113,17 +88,17 @@ function tryOut(db: DB, save: () => SaveResult): SaveResult {
 }
 
 /** Saves what an agent sent, with its part in the credit when the change earns one. */
-export async function saveForAgent(db: DB, stamp: Stamp | null, piece: string, request: Omit<SaveRequest, "credit">, name: string, client: Client, targets: readonly string[]): Promise<SaveResult> {
+export async function saveForAgent(db: DB, provenance: Stamper | null, piece: string, request: Omit<SaveRequest, "credit">, name: string, client: Client, targets: readonly string[]): Promise<SaveResult> {
   const saver: Saver = { name, kind: "agent" };
   const current = currentVersion(db, piece);
   const after = sourceAfter(current, request);
-  if (!stamp || "problems" in after || !earnsCredit(current?.source ?? null, after.source)) return savePiece(db, piece, request, saver, targets);
+  if (!provenance || "problems" in after || !earnsCredit(current?.source ?? null, after.source)) return savePiece(db, piece, request, saver, targets);
   // provenance-mcp keeps a record of whom it credits, so it isn't asked about a save that can't be made.
   const trial = tryOut(db, () => savePiece(db, piece, request, saver, targets));
   if (trial.result !== "saved") return trial;
 
   const waiting = waitingCredits(db, piece);
-  const { credit, done } = await stampAll(stamp, current?.credit ?? null, [...waiting.map((w) => w.client), client]);
+  const { credit, done } = await stampAll(provenance, current?.credit ?? null, [...waiting.map((w) => w.client), client]);
   // A save by someone else meanwhile makes this one stale, so the credit is always of the version it was made from.
   return db
     .transaction(() => {
@@ -139,12 +114,12 @@ export async function saveForAgent(db: DB, stamp: Stamp | null, piece: string, r
 }
 
 /** Puts the waiting agents into the credit, as a new version that this person makes. The answer is why not, or null. */
-export async function creditWaiting(db: DB, stamp: Stamp | null, piece: string, person: string): Promise<string | null> {
-  if (!stamp) return "This site isn't set up to reach provenance-mcp.";
+export async function creditWaiting(db: DB, provenance: Stamper | null, piece: string, person: string): Promise<string | null> {
+  if (!provenance) return "This site isn't set up to reach provenance-mcp.";
   const waiting = waitingCredits(db, piece);
   const current = currentVersion(db, piece);
   if (!waiting.length || !current) return null;
-  const { credit, done } = await stampAll(stamp, current.credit, waiting.map((w) => w.client));
+  const { credit, done } = await stampAll(provenance, current.credit, waiting.map((w) => w.client));
   if (done < waiting.length) return "provenance-mcp can't be reached right now.";
   return db
     .transaction(() => {

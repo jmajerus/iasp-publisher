@@ -2,10 +2,11 @@ import { once } from "node:events";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Client, earnsCredit, type Stamp, stampsAt, waitingCredits } from "../src/crediting.js";
+import { type Client, earnsCredit, waitingCredits } from "../src/crediting.js";
 import { type DB, openDb } from "../src/db.js";
 import { type Iasp, iaspAt } from "../src/iasp.js";
 import { currentVersion, listVersions, savePiece } from "../src/pieces.js";
+import { type Provenance, provenanceAt } from "../src/provenance.js";
 import { listReviews } from "../src/reviews.js";
 import { createServer } from "../src/server.js";
 import type { Caller } from "../src/sign-in.js";
@@ -28,14 +29,15 @@ let port: number;
 let caller: Caller;
 /** Credits each client under its own name, as long as it is up. */
 let up: boolean;
-const stamp = vi.fn<Stamp>(async (credit, client) => {
+const stamp = vi.fn<Provenance["stamp"]>(async (credit, client) => {
   if (!up) return null;
   const contributors = (credit?.contributors as unknown[] | undefined) ?? [];
   const name = client.clientInfo?.name ?? client.oauth?.redirectUri ?? "generative assistance";
   return { ...credit, contributors: contributors.some((c) => (c as { name?: string }).name === name) ? contributors : [...contributors, { name, kind: "generative" }] };
 });
-const start = async (by: Stamp | null) =>
-  (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => caller, iaspAt(null) as Iasp, by)));
+const others = { edit: async () => null, element: async () => null };
+const start = async (credits: boolean) =>
+  (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => caller, iaspAt(null) as Iasp, credits ? { stamp, ...others } : null)));
 const save = async (body: object, client?: unknown) => {
   const res = await fetch(`http://127.0.0.1:${port}/api/agent/pieces/tides`, {
     method: "POST",
@@ -58,7 +60,7 @@ beforeEach(async () => {
   caller = { kind: "person", name: "Ana", email: "ana@example.org" };
   up = true;
   stamp.mockClear();
-  await start(stamp);
+  await start(true);
 });
 
 describe("an agent's save", () => {
@@ -117,7 +119,7 @@ describe("an agent's save", () => {
   });
 
   it("goes uncredited on a site that isn't set up for it", async () => {
-    await start(null);
+    await start(false);
     expect((await save({ base_version: null, source: "x\n" }, claude)).status).toBe(201);
     expect([names(), waitingCredits(db, "tides")]).toEqual([null, []]);
   });
@@ -177,7 +179,7 @@ it("measures a change by the words that are new or gone, not by those that moved
 describe("provenance-mcp", () => {
   const signal = () => AbortSignal.timeout(300);
   const service = async (reply: (res: http.ServerResponse) => void, asked: unknown[] = []) =>
-    stampsAt(
+    provenanceAt(
       `http://127.0.0.1:${await listen(
         http.createServer(async (req, res) => {
           let body = "";
@@ -186,7 +188,7 @@ describe("provenance-mcp", () => {
           reply(res);
         }),
       )}`,
-    )!;
+    )!.stamp;
 
   it("is asked in the form that essays keep their credit in", async () => {
     const asked: unknown[] = [];
@@ -202,7 +204,7 @@ describe("provenance-mcp", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const replies: ((res: http.ServerResponse) => void)[] = [(res) => res.writeHead(500).end("{}"), (res) => res.end("no"), (res) => res.end("null"), (res) => res.end('{"provenance":{}}'), (res) => res.end(JSON.stringify({ provenance: { contributors: ["Claude"], more: "x".repeat(50_000) } })), () => {}];
     for (const reply of replies) expect(await (await service(reply))(null, claude, signal())).toBeNull();
-    expect(await stampsAt("http://127.0.0.1:1")!(null, claude, signal())).toBeNull();
-    expect(stampsAt(null)).toBeNull();
+    expect(await provenanceAt("http://127.0.0.1:1")!.stamp(null, claude, signal())).toBeNull();
+    expect(provenanceAt(null)).toBeNull();
   });
 });

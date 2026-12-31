@@ -1,12 +1,13 @@
 import type http from "node:http";
 import { readForm } from "./body.js";
-import { creditWaiting, type Stamp, type Waiting, waitingCredits } from "./crediting.js";
+import { creditWaiting, type Waiting, waitingCredits } from "./crediting.js";
 import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
 import type { Iasp } from "./iasp.js";
 import { address, heading, NOT_FOUND, type Page, page, problem, textarea, when } from "./pages.js";
 import { currentVersion, formerTargets, type FullVersion, getVersion, PIECE_NAME } from "./pieces.js";
 import { approvedVersion, decide, listReviews, otherPieceOf, recordReview, type Refusal, type Review, stateOf } from "./reviews.js";
+import type { Provenance } from "./provenance.js";
 import type { Settings } from "./settings.js";
 import { titleOf } from "./title.js";
 
@@ -137,7 +138,7 @@ ${
 }
 
 /** `/pieces/<name>/review`; null for any other address. */
-export async function reviewPage(db: DB, { site, ghostDrafts }: Pick<Settings, "site" | "ghostDrafts">, person: string, iasp: Iasp, stamp: Stamp | null, req: http.IncomingMessage, url: URL): Promise<Page | null> {
+export async function reviewPage(db: DB, { site, ghostDrafts }: Pick<Settings, "site" | "ghostDrafts">, person: string, iasp: Iasp, provenance: Provenance | null, req: http.IncomingMessage, url: URL): Promise<Page | null> {
   const piece = /^\/pieces\/([^/]+)\/review$/.exec(url.pathname)?.[1];
   if (!piece) return null;
   if (!PIECE_NAME.test(piece) || !currentVersion(db, piece)) return { status: 404, body: page(site, person, NOT_FOUND.title, NOT_FOUND.body) };
@@ -159,7 +160,7 @@ ${reviewView(db, piece, v, listReviews(db, piece), waitingCredits(db, piece), gh
     return trouble === null ? done : answer(409, trouble);
   }
   if (what === "credit") {
-    const trouble = await inTurn(piece, () => creditWaiting(db, stamp, piece, person));
+    const trouble = await inTurn(piece, () => creditWaiting(db, provenance, piece, person));
     return trouble === null ? done : answer(409, `The credit isn't recorded. ${trouble}`);
   }
   if (what !== "approve" && what !== "changes") return answer(400, "The form didn't say what to do.");
