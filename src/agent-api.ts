@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type http from "node:http";
 import { z } from "zod";
+import { BadRequest, readBody } from "./body.js";
 import type { DB } from "./db.js";
 import type { Settings } from "./settings.js";
 import { currentVersion, getVersion, listPieces, listVersions, SaveError, savePiece } from "./pieces.js";
@@ -47,11 +48,6 @@ const SAVE = z.strictObject({
   saved_by: z.string().trim().min(1).max(200),
 });
 
-class BadRequest extends Error {
-  constructor(message: string, readonly status = 400) {
-    super(message);
-  }
-}
 function parsed<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
@@ -65,20 +61,11 @@ const hasKey = (req: http.IncomingMessage, key: string) => timingSafeEqual(diges
 const fromOutside = (req: http.IncomingMessage) => ["cf-ray", "cf-connecting-ip", "cdn-loop", "cf-visitor", "cf-access-jwt-assertion"].some((h) => h in req.headers);
 
 async function readJson(req: http.IncomingMessage): Promise<unknown> {
-  if (!/^application\/json\s*(?:;|$)/i.test(req.headers["content-type"] ?? "")) throw new BadRequest("Send application/json.");
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    // The rest is still read, though not kept: a body left half read would block the next request on this connection.
-    if (size > MAX_BODY) chunks.length = 0;
-    else chunks.push(chunk);
-  }
-  if (size > MAX_BODY) throw new BadRequest(`The request is larger than ${MAX_BODY / 1024 / 1024} MB.`, 413);
+  const text = await readBody(req, "application/json", MAX_BODY);
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    return JSON.parse(text);
   } catch {
-    throw new BadRequest("The request isn't JSON in UTF-8.");
+    throw new BadRequest("The request isn't JSON.");
   }
 }
 

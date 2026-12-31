@@ -4,11 +4,15 @@ import { ELEMENT_PATH, type Iasp, type Issue } from "./iasp.js";
 import { currentVersion, type Details, type FullVersion, getVersion, listPieces, listVersions, PIECE_NAME, type Target, type Version } from "./pieces.js";
 import { titleOf } from "./title.js";
 
-/** The pages for reading pieces. Only a signed-in person gets here; nothing in them changes anything. */
+/** The pages for reading pieces, and what the editing form shares with them. Only a signed-in person gets here. */
 
 export interface Page {
   status: number;
   body: string;
+  /** Where to go next, with status 303. */
+  location?: string;
+  /** For `cache-control`, when a page may be kept. */
+  cache?: string;
 }
 
 const PER_PAGE = 50;
@@ -32,6 +36,9 @@ const STYLE = new Html(`
   .source span::before { content: counter(line); float: left; margin-left: -3.5rem; width: 2.75rem; text-align: right; opacity: .55; }
   .source span:target { background: #f59e0b40; }
   textarea { box-sizing: border-box; width: 100%; height: 20rem; }
+  textarea.long { height: 65vh; }
+  textarea.short { height: 8rem; }
+  .edit input:not([type]) { font: inherit; }
   iframe { width: 100%; height: 80vh; border: 1px solid #8886; background: #fff; }
 `);
 
@@ -55,14 +62,14 @@ ${body}
 `.text;
 }
 
-const address = (name: string, view = "", query: Record<string, string> = {}) => {
+export const address = (name: string, view = "", query: Record<string, string> = {}) => {
   const search = new URLSearchParams(query).toString();
   return `/pieces/${name}${view && `/${view}`}${search && `?${search}`}`;
 };
 const when = (iso: string) => html`<time datetime="${iso}">${iso.slice(0, 16).replace("T", " ")} UTC</time>`;
 const by = ({ saved_by, saver_kind }: Pick<Version, "saved_by" | "saver_kind">) => html`${saved_by}${saver_kind === "agent" && !saved_by.startsWith("agent ") && " (agent)"}`;
 const target = (t: Target | null) => t && `${t.kind} ${t.id}`;
-const problem = (text: string) => html`<p class="problem">${text}</p>`;
+export const problem = (text: string) => html`<p class="problem">${text}</p>`;
 
 function listPage(db: DB, site: string, search: URLSearchParams): { title: string; body: Html } {
   const query = (search.get("query") ?? "").trim().slice(0, 200);
@@ -73,6 +80,7 @@ function listPage(db: DB, site: string, search: URLSearchParams): { title: strin
   return {
     title: site,
     body: html`<h1>${site}</h1>
+<nav><a href="/new">New piece</a></nav>
 <form><label>Find in names and text: <input type="search" name="query" value="${query}" maxlength="200"></label> <button>Find</button></form>
 ${
   pieces.length
@@ -113,6 +121,7 @@ function heading(piece: string, v: FullVersion, current: string, view: string): 
     ["", "Source", address(piece, "", query)],
     ["preview", "Preview and checks", address(piece, "preview", query)],
     ["changes", "Changes", address(piece, "changes", query)],
+    ...(v.version === current ? [["edit", "Edit", address(piece, "edit")] as [string, string, string]] : []),
   ];
   return html`<h1>${titleOf(v.source) ?? piece}</h1>
 <p class="quiet">${piece} · version ${v.number}${v.version === current ? " (current)" : html`, an earlier one (<a href="${address(piece)}">see the current one</a>)`} · saved ${when(v.saved_at)} by ${by(v)}</p>
@@ -135,57 +144,72 @@ ${numbered(v.source)}
 </table>`;
 }
 
-const issueRow = (piece: string, version: string, i: Issue) =>
-  html`<tr><td>${typeof i.line === "number" && html`<a href="${address(piece, "", { version })}#L${i.line}">line ${i.line}</a>`}</td><td><span class="${i.severity === "error" && "error"}">${i.severity}</span></td><td>${i.message}${i.suggestion && html`<br><span class="quiet">${i.suggestion}</span>`}</td></tr>`;
+const issueRow = (i: Issue, lines: string | null) =>
+  html`<tr><td>${typeof i.line === "number" && (lines === null ? `line ${i.line}` : html`<a href="${lines}#L${i.line}">line ${i.line}</a>`)}</td><td><span class="${i.severity === "error" && "error"}">${i.severity}</span></td><td>${i.message}${i.suggestion && html`<br><span class="quiet">${i.suggestion}</span>`}</td></tr>`;
 
-async function previewView(iasp: Iasp, piece: string, v: FullVersion): Promise<Html> {
-  const got = await iasp.preview(v.source, v.stage);
+/** What iasp-mcp finds in a source, and its preview. `lines` is a page that shows the source with line numbers. */
+export async function previewOf(iasp: Iasp, source: string, stage: string | null, lines: string | null = null): Promise<Html> {
+  const got = await iasp.preview(source, stage);
   if ("problem" in got) return html`${problem(`There is no preview: ${got.problem}`)}
-${numbered(v.source)}`;
+${numbered(source)}`;
   const { html: document, issues, warnings } = got.answer;
   return html`<h2>Checks</h2>
-${issues.length || warnings.length ? html`<table><tbody>${issues.map((i) => issueRow(piece, v.version, i))}${warnings.map((w) => html`<tr><td></td><td>renderer</td><td>${String(w)}</td></tr>`)}</tbody></table>` : html`<p>Nothing to report.</p>`}
+${issues.length || warnings.length ? html`<table><tbody>${issues.map((i) => issueRow(i, lines))}${warnings.map((w) => html`<tr><td></td><td>renderer</td><td>${String(w)}</td></tr>`)}</tbody></table>` : html`<p>Nothing to report.</p>`}
 <h2>Preview</h2>
 <p class="quiet">This isn't how it will look on the site. Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.</p>
 <iframe sandbox="" title="Preview" srcdoc="${document}"></iframe>`;
 }
 
-/** A line break first in a textarea is dropped by the browser, so one is put there for it. */
-const textarea = (mark: string, label: string, text: string) => html`<textarea ${new Html(mark)} readonly aria-label="${label}">
+/** A line break first in a textarea is dropped by the browser, so one is put there for it. `attributes` is HTML. */
+export const textarea = (attributes: string, label: string, text: string) => html`<textarea ${new Html(attributes)} aria-label="${label}">
 ${text}</textarea>`;
+
+/** The details that differ, before and after; nothing when none does. */
+export function detailChanges(before: Details, after: Details): Html | null {
+  const was = detailRows(before);
+  const rows = detailRows(after).flatMap(([label, value], i) => (value === was[i][1] ? [] : [{ label, value, old: was[i][1] }]));
+  // Two credits can differ in something that isn't shown above.
+  if (!rows.some((d) => d.label === "Credit") && JSON.stringify(before.credit) !== JSON.stringify(after.credit)) {
+    rows.push({ label: "Credit (as stored)", old: before.credit && JSON.stringify(before.credit, null, 1), value: after.credit && JSON.stringify(after.credit, null, 1) });
+  }
+  const cell = (text: string | null) => (text === null ? html`<span class="quiet">none</span>` : html`<pre>${text}</pre>`);
+  return rows.length
+    ? html`<h2>Details</h2>
+<table><thead><tr><th></th><th>Before</th><th>After</th></tr></thead>
+<tbody>${rows.map((d) => html`<tr><th scope="row">${d.label}</th><td>${cell(d.old)}</td><td>${cell(d.value)}</td></tr>`)}</tbody></table>`
+    : null;
+}
+
+interface Text {
+  label: string;
+  source: string;
+}
+/** What differs between two sources, or both of them when iasp-mcp can't say. */
+export async function sourceChanges(iasp: Iasp, before: Text, after: Text, stage: string | null): Promise<Html> {
+  if (before.source === after.source) return html`<h2>Source</h2>
+<p>The source is the same.</p>`;
+  const got = await iasp.compare(before.source, after.source, stage);
+  return html`<h2>Source</h2>
+${"problem" in got && problem(got.problem)}
+<iasp-changes${"answer" in got && html` comparison="${JSON.stringify(got.answer)}"`}>
+${textarea("data-before readonly", before.label, before.source)}
+${textarea("data-after readonly", after.label, after.source)}
+</iasp-changes>`;
+}
 
 async function changesView(iasp: Iasp, piece: string, before: FullVersion | null, v: FullVersion, versions: Version[]): Promise<Html> {
   const earlier = versions.filter((o) => o.number < v.number).reverse();
   if (!before) return html`<p>This is the first version, so there is nothing to compare it with.</p>`;
-  const was = detailRows(before);
-  const details = detailRows(v).flatMap(([label, value], i) => (value === was[i][1] ? [] : [{ label, value, old: was[i][1] }]));
-  // Two credits can differ in something that isn't shown above.
-  if (!details.some((d) => d.label === "Credit") && JSON.stringify(before.credit) !== JSON.stringify(v.credit)) {
-    details.push({ label: "Credit (as stored)", old: before.credit && JSON.stringify(before.credit, null, 1), value: v.credit && JSON.stringify(v.credit, null, 1) });
-  }
-  const got = before.source === v.source ? null : await iasp.compare(before.source, v.source, v.stage);
-  const none = html`<span class="quiet">none</span>`;
   return html`<p>From version <a href="${address(piece, "", { version: before.version })}">${before.number}</a> to version ${v.number}.</p>
 ${
   earlier.length > 1 &&
   html`<form><input type="hidden" name="version" value="${v.version}"><label>Compare with version <select name="from">${earlier.map((o) => html`<option value="${o.version}"${o.version === before.version && new Html(" selected")}>${o.number}, ${o.saved_at.slice(0, 10)}, ${o.saved_by}</option>`)}</select></label> <button>Compare</button></form>`
 }
-${details.length > 0 && html`<h2>Details</h2>
-<table><thead><tr><th></th><th>Before</th><th>After</th></tr></thead>
-<tbody>${details.map((d) => html`<tr><th scope="row">${d.label}</th><td>${d.old === null ? none : html`<pre>${d.old}</pre>`}</td><td>${d.value === null ? none : html`<pre>${d.value}</pre>`}</td></tr>`)}</tbody></table>`}
-<h2>Source</h2>
-${
-  got
-    ? html`${"problem" in got && problem(got.problem)}
-<iasp-changes${"answer" in got && html` comparison="${JSON.stringify(got.answer)}"`}>
-${textarea("data-before", `Version ${before.number}`, before.source)}
-${textarea("data-after", `Version ${v.number}`, v.source)}
-</iasp-changes>`
-    : html`<p>The source is the same.</p>`
-}`;
+${detailChanges(before, v)}
+${await sourceChanges(iasp, { label: `Version ${before.number}`, source: before.source }, { label: `Version ${v.number}`, source: v.source }, v.stage)}`;
 }
 
-const NOT_FOUND = { status: 404, title: "Not found", body: html`<h1>Not found</h1><p>There is no such piece, version or page.</p>` };
+export const NOT_FOUND = { status: 404, title: "Not found", body: html`<h1>Not found</h1><p>There is no such piece, version or page.</p>` };
 
 /** The page at an address. One that needs iasp-mcp is still answered without it. */
 export async function readingPage(db: DB, site: string, person: string, iasp: Iasp, url: URL): Promise<Page> {
@@ -199,7 +223,7 @@ export async function readingPage(db: DB, site: string, person: string, iasp: Ia
   if (!current || !v) return answer(NOT_FOUND);
 
   let body: Html;
-  if (view === "preview") body = await previewView(iasp, piece, v);
+  if (view === "preview") body = await previewOf(iasp, v.source, v.stage, address(piece, "", { version: v.version }));
   else if (view === "changes") {
     const from = url.searchParams.get("from") ?? v.base;
     const before = from === null ? null : getVersion(db, piece, from);
