@@ -33,6 +33,8 @@ Everything except `/health` needs a sign-in through Cloudflare Access. [`src/sig
 
 `/health` gives the instance's name, its release and its database schema. It answers without a sign-in to anyone who can reach the port.
 
+[Running an instance](docs/operations.md) covers setup, deploys, backups and restoring.
+
 ## Development
 
 Needs Node 22.12 or later.
@@ -43,6 +45,7 @@ Needs Node 22.12 or later.
 | `npm test` | Runs the tests |
 | `npm run typecheck` | Checks the types |
 | `npm run build` | Compiles to `dist/` |
+| `npm run deploy -- essay` | Tests and deploys to an instance |
 | `npm run conformance:fetch` | Refreshes the save rule cases from iasp-mcp's `main` branch |
 
 ## License

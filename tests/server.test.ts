@@ -122,7 +122,7 @@ describe("signing in", () => {
 describe("the server", () => {
   it("answers /health without a sign-in", async () => {
     const health = await get("/health");
-    expect([health.status, JSON.parse(health.text)]).toEqual([200, { ok: true, site: "essays", release: expect.any(String), schema: 1 }]);
+    expect([health.status, JSON.parse(health.text)]).toEqual([200, { ok: true, site: "essays", release: null, schema: 1 }]);
     expect((await get("/health", undefined, { method: "HEAD" })).text).toBe("");
     expect((await get("/health", undefined, { method: "POST" })).status).toBe(405);
     expect((await get("/", await token(), { method: "POST" })).status).toBe(405);

@@ -5,6 +5,7 @@
   "scripts": {
     "serve": "tsx --env-file-if-exists=.env src/main.ts",
     "build": "tsc -p tsconfig.build.json",
+    "deploy": "node tools/deploy.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "conformance:fetch": "node -e \"fetch('https://raw.githubusercontent.com/jmajerus/iasp-mcp/main/conformance/save-rules.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.text()}).then(t=>require('fs').writeFileSync('tests/conformance/save-rules.json',t))\""
