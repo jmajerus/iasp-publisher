@@ -84,6 +84,14 @@ describe("an agent's save", () => {
     expect([names(), stamp.mock.calls.length]).toEqual([null, 0]);
   });
 
+  it("isn't credited when it is refused, and leaves nothing behind", async () => {
+    savePiece(db, "waves", { base_version: null, source: "w\n", for: { kind: "catalogue", id: "sea" } }, { name: "Ana", kind: "person" }, ["catalogue"]);
+    const refused = [{ for: { kind: "catalogue", id: "sea" } }, { for: { kind: "poem", id: "x" } }, { csl: "../x" }, { source: "x".repeat(500_001) }, { source: "\ud800" }];
+    for (const body of refused) expect((await save({ base_version: null, source: "x\n", ...body }, claude)).status, JSON.stringify(body).slice(0, 60)).toBe(400);
+    expect((await save({ base_version: "1-x", source: PROSE }, claude)).body).toMatchObject({ result: "stale", current: null });
+    expect([stamp.mock.calls.length, currentVersion(db, "tides"), db.prepare("SELECT count(*) FROM pieces").pluck().get()]).toEqual([0, null, 1]);
+  });
+
   it("is stale when someone saves while the agent is being credited", async () => {
     const { version } = savePiece(db, "tides", { base_version: null, source: "One.\n" }, { name: "Ana", kind: "person" }) as { version: string };
     stamp.mockImplementationOnce(async () => {
@@ -192,7 +200,7 @@ describe("provenance-mcp", () => {
 
   it("isn't believed when it fails, stays silent or answers oddly", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const replies: ((res: http.ServerResponse) => void)[] = [(res) => res.writeHead(500).end("{}"), (res) => res.end("no"), (res) => res.end("null"), (res) => res.end('{"provenance":{}}'), () => {}];
+    const replies: ((res: http.ServerResponse) => void)[] = [(res) => res.writeHead(500).end("{}"), (res) => res.end("no"), (res) => res.end("null"), (res) => res.end('{"provenance":{}}'), (res) => res.end(JSON.stringify({ provenance: { contributors: ["Claude"], more: "x".repeat(50_000) } })), () => {}];
     for (const reply of replies) expect(await (await service(reply))(null, claude, signal())).toBeNull();
     expect(await stampsAt("http://127.0.0.1:1")!(null, claude, signal())).toBeNull();
     expect(stampsAt(null)).toBeNull();

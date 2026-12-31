@@ -92,7 +92,7 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 With `PROVENANCE_MCP_URL` set, an agent that starts a piece or changes it substantially is added to its credit, in the version it saves. [provenance-mcp](https://github.com/jmajerus/provenance-mcp) says which AI system it is, from what iasp-mcp saw of its client (`client`).
 
 - **Substantial** means that 200 characters or more are in words that are new or gone. Moving text, correcting a word or changing a setting earns no credit.
-- **An agent that can't be recognised** is credited as `generative assistance`, unless the credit names an AI already. Behind a Cloudflare MCP portal that is every agent, because the portal hides them. A person can then say which it was.
+- **An agent that can't be recognised** is credited as `generative assistance`, unless the credit names an AI already. Behind a Cloudflare MCP portal that is every agent, because the portal hides them. A person can then say which it was. It doesn't wait like one that provenance-mcp couldn't be asked about: asking again wouldn't help, and the piece could never be sent.
 - **When provenance-mcp can't be reached**, the version is saved and the agent's credit waits. The next save that earns credit brings it along, or a person has it recorded on the review page. Until then the piece can't be sent for review.
 - Only what describes the client is kept while it waits, and nothing about the user.
 

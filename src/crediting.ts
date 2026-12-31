@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { DB } from "./db.js";
-import { CREDIT, currentVersion, type Details, type Saver, savePiece, type SaveRequest, type SaveResult, sourceAfter } from "./pieces.js";
+import { creditProblem, currentVersion, type Details, type Saver, savePiece, type SaveRequest, type SaveResult, sourceAfter } from "./pieces.js";
 
 /**
  * Crediting the agent that wrote. provenance-mcp knows which AI system a client belongs to, and adds it to a piece's
@@ -41,7 +41,10 @@ export const stampsAt = (base: string | null): Stamp | null =>
             signal,
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-          return CREDIT.parse(((await res.json()) as { provenance?: unknown } | null)?.provenance);
+          const answer = ((await res.json()) as { provenance?: unknown } | null)?.provenance;
+          const problem = creditProblem(answer);
+          if (problem) throw new Error(problem);
+          return answer as Credit;
         } catch (error) {
           console.error("provenance-mcp (/api/stamp):", error);
           return null;
@@ -94,12 +97,30 @@ async function stampAll(stamp: Stamp, credit: Credit, clients: Client[]): Promis
 
 const settle = (db: DB, waiting: Waiting[]) => waiting.forEach(({ id }) => db.prepare("DELETE FROM waiting_credits WHERE id = ?").run(id));
 
+/** What a save would come to. Nothing of it is kept. */
+function tryOut(db: DB, save: () => SaveResult): SaveResult {
+  let result: SaveResult | undefined;
+  const undo = new Error("undo");
+  try {
+    db.transaction(() => {
+      result = save();
+      throw undo;
+    }).immediate();
+  } catch (error) {
+    if (error !== undo) throw error;
+  }
+  return result!;
+}
+
 /** Saves what an agent sent, with its part in the credit when the change earns one. */
 export async function saveForAgent(db: DB, stamp: Stamp | null, piece: string, request: Omit<SaveRequest, "credit">, name: string, client: Client, targets: readonly string[]): Promise<SaveResult> {
   const saver: Saver = { name, kind: "agent" };
   const current = currentVersion(db, piece);
-  const after = request.base_version === (current?.version ?? null) ? sourceAfter(current, request) : null;
-  if (!stamp || !after || "problems" in after || !earnsCredit(current?.source ?? null, after.source)) return savePiece(db, piece, request, saver, targets);
+  const after = sourceAfter(current, request);
+  if (!stamp || "problems" in after || !earnsCredit(current?.source ?? null, after.source)) return savePiece(db, piece, request, saver, targets);
+  // provenance-mcp keeps a record of whom it credits, so it isn't asked about a save that can't be made.
+  const trial = tryOut(db, () => savePiece(db, piece, request, saver, targets));
+  if (trial.result !== "saved") return trial;
 
   const waiting = waitingCredits(db, piece);
   const { credit, done } = await stampAll(stamp, current?.credit ?? null, [...waiting.map((w) => w.client), client]);

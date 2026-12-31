@@ -97,7 +97,13 @@ const NO_DETAILS: Details = { for: null, stage: null, csl: null, bibtex_content:
 
 const someone = z.string().regex(/\S/);
 /** Only the shape. provenance-mcp has the rules about what a credit may say. */
-export const CREDIT = z.looseObject({ contributors: z.array(z.union([someone, z.looseObject({ name: someone })])).min(1) });
+const CREDIT = z.looseObject({ contributors: z.array(z.union([someone, z.looseObject({ name: someone })])).min(1) });
+
+/** Why this can't be a piece's credit, or null when it can. */
+export function creditProblem(credit: unknown): string | null {
+  if (!CREDIT.safeParse(credit).success) return "The credit needs a list of contributors, each with a name.";
+  return JSON.stringify(credit).length > MAX_CREDIT ? "The credit is too long." : null;
+}
 
 /** Throws for a detail that no piece can have, whatever is stored. */
 function checkDetails({ for: target, stage, csl, bibtex_content, credit }: Partial<Details>, saver: Saver, targets: readonly string[]): void {
@@ -117,8 +123,8 @@ function checkDetails({ for: target, stage, csl, bibtex_content, credit }: Parti
   }
   if (credit !== undefined) {
     if (saver.kind !== "person") throw new SaveError("Only a person can change who is credited.");
-    if (credit && !CREDIT.safeParse(credit).success) throw new SaveError("The credit needs a list of contributors, each with a name.");
-    if (JSON.stringify(credit).length > MAX_CREDIT) throw new SaveError("The credit is too long.");
+    const problem = credit && creditProblem(credit);
+    if (problem) throw new SaveError(problem);
   }
 }
 
