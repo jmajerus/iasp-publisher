@@ -2,6 +2,8 @@ import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { AGENT_API, answerAgent } from "./agent-api.js";
 import { type DB, schemaVersion } from "./db.js";
+import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
+import { readingPage } from "./pages.js";
 import type { Settings } from "./settings.js";
 import { type SignIn, SignInError } from "./sign-in.js";
 
@@ -18,18 +20,19 @@ function readRelease(): Release | null {
 }
 const RELEASE = readRelease();
 
+// A preview, in its frame, keeps to this policy too: that is what the data: images and fonts are for.
 const HEADERS = {
   "cache-control": "no-store",
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "referrer-policy": "same-origin",
   "x-content-type-options": "nosniff",
 };
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const TYPES = { json: "application/json", html: "text/html; charset=utf-8", script: "text/javascript; charset=utf-8" };
 
-function send(req: http.IncomingMessage, res: http.ServerResponse, status: number, type: "json" | "html", body: string, headers: Record<string, string> = {}): void {
+function send(req: http.IncomingMessage, res: http.ServerResponse, status: number, type: keyof typeof TYPES, body: string, headers: Record<string, string> = {}): void {
   res
-    .writeHead(status, { ...HEADERS, "content-type": type === "json" ? "application/json" : "text/html; charset=utf-8", "content-length": Buffer.byteLength(body), ...headers })
+    .writeHead(status, { ...HEADERS, "content-type": TYPES[type], "content-length": Buffer.byteLength(body), ...headers })
     .end(req.method === "HEAD" ? undefined : body);
 }
 const sendJson = (req: http.IncomingMessage, res: http.ServerResponse, status: number, body: unknown, headers?: Record<string, string>) =>
@@ -46,23 +49,7 @@ function health(db: DB, site: string): { status: number; body: object } {
   }
 }
 
-const homePage = (site: string, name: string) => `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(site)}</title>
-<style>body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }</style>
-</head>
-<body>
-<h1>${escapeHtml(site)}</h1>
-<p>Signed in as ${escapeHtml(name)}.</p>
-<p>The pages for pieces aren't built yet.</p>
-</body>
-</html>
-`;
-
-export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets">, signIn: SignIn): http.Server {
+export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp)): http.Server {
   const { site } = settings;
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const target = req.url ?? "/";
@@ -85,12 +72,14 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
 
     // Everything below needs a sign-in, and whether an address exists isn't said without one.
     const caller = await signIn(req);
-    if (path === "/") {
-      if (!reading) return wrongMethod();
-      if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
-      return send(req, res, 200, "html", homePage(site, caller.name));
+    if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
+    if (!reading) return wrongMethod();
+    if (path === ELEMENT_PATH) {
+      const got = await iasp.element();
+      return "answer" in got ? send(req, res, 200, "script", got.answer) : sendJson(req, res, 502, { error: got.problem });
     }
-    sendJson(req, res, 404, { error: "There is nothing at this address." });
+    const { status, body } = await readingPage(db, site, caller.name, iasp, url);
+    send(req, res, status, "html", body);
   };
 
   return http.createServer({ requestTimeout: 30_000 }, (req, res) => {

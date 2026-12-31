@@ -13,6 +13,8 @@ export interface Settings {
   agentKey: string | null;
   /** The kinds of thing that a piece can be for, such as `catalogue`. Empty when pieces are for nothing, as on a blog. */
   targets: string[];
+  /** iasp-mcp's address, for previews, checks and comparisons; null leaves those out. */
+  iaspMcp: string | null;
 }
 
 export class SettingsError extends Error {}
@@ -57,6 +59,17 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   const targets = [...new Set(value("PUBLISHER_TARGETS").split(",").map((t) => t.trim()).filter(Boolean))];
   if (targets.some((t) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t))) problems.push("PUBLISHER_TARGETS: list what pieces can be for in lowercase letters, digits and hyphens, such as 'catalogue,puzzle'.");
 
+  let iaspMcp: string | null = null;
+  if (value("IASP_MCP_URL")) {
+    try {
+      const url = new URL(value("IASP_MCP_URL"));
+      if (!/^https?:$/.test(url.protocol) || url.href !== `${url.origin}/`) throw new Error();
+      iaspMcp = url.origin;
+    } catch {
+      problems.push("IASP_MCP_URL: give iasp-mcp's address, such as 'http://iasp-mcp.localdomain:8000'.");
+    }
+  }
+
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets, iaspMcp };
 }

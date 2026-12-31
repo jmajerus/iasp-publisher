@@ -37,6 +37,23 @@ The pages need a sign-in through Cloudflare Access. [`src/sign-in.ts`](src/sign-
 - **The LAN is no sign-in.** The other services on this network trust it. Here that would let any program on it approve and publish.
 - **What this can't tell apart:** a program that uses a person's own browser session, or a token that `cloudflared access login` got for them, looks like that person.
 
+## Pages
+
+People read pieces at the site's public address:
+
+| Page | What it shows |
+|---|---|
+| `/` | The pieces, the latest saved first, and a search |
+| `/pieces/<name>` | The source with line numbers, the details, and every version |
+| `/pieces/<name>/preview` | What iasp-mcp's checks found, and the piece as a page |
+| `/pieces/<name>/changes` | What differs from the version before it, or from any earlier one |
+
+Each takes `?version=` for an earlier version. Editing and approving aren't built yet.
+
+- **iasp-mcp does the checking, rendering and comparing**, through its [endpoints for editors](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-api.md). `IASP_MCP_URL` is its address. Without an answer from it, the pages still show the sources.
+- **The preview is incomplete.** Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.
+- **A source is never trusted.** The pages show it as text. The preview is in a sandboxed frame that runs no scripts and loads nothing.
+
 ## Agents
 
 Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this API over the local network, with a key that only it and this instance have (`PUBLISHER_AGENT_KEY`). Without that setting, the API refuses everything.
