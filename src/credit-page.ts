@@ -28,7 +28,7 @@ function editor(v: FullVersion, waiting: boolean, piece: string): Html {
   return html`${waiting && html`<p>An agent that saved this isn't in the credit yet. <a href="${address(piece, "review")}">Record it</a> first, or it is added to what you set here.</p>`}
 <form method="post"><input type="hidden" name="base_version" value="${v.version}">
 <provenance-editor name="fields" endpoint="${CREDIT_PREVIEW_PATH}" provenance="${JSON.stringify(v.credit)}" unavailable-message="${UNAVAILABLE}">
-<div slot="unavailable"><p>The credit as it is:</p><pre>${creditText(v.credit) ?? "Nobody is credited."}</pre></div>
+<div slot="unavailable"><p class="unloaded" role="status">The editor hasn't loaded. If this message stays, provenance-mcp can't be reached right now and the credit can't be changed.</p><p>The credit as it is:</p><pre>${creditText(v.credit) ?? "Nobody is credited."}</pre></div>
 </provenance-editor>
 <p><button>Save the credit</button> <span class="quiet">This makes a new version, with the same text. It has to be sent for review again.</span></p></form>`;
 }
@@ -60,18 +60,20 @@ ${editor(v, waitingCredits(db, piece).length > 0, piece)}`;
     throw new BadRequest("The form can't be read.");
   }
   // The changes are to the credit that the person saw. A newer version may have another text, but not another credit.
-  const seen = getVersion(db, piece, sent.get("base_version") ?? "");
-  const current = currentVersion(db, piece)!;
+  const seen = getVersion(db, piece, sent.get("base_version") ?? "")?.credit;
+  const changedSince = () => JSON.stringify(seen) !== JSON.stringify(currentVersion(db, piece)!.credit);
   const changed = "Someone changed it after you opened this page. Make your changes to the one that is here now.";
-  if (JSON.stringify(seen?.credit) !== JSON.stringify(current.credit)) return refused(409, changed);
+  if (seen === undefined || changedSince()) return refused(409, changed);
 
-  const got = await provenance?.edit(current.credit, fields, person);
+  const got = await provenance?.edit(seen, fields, person);
   if (!got) return refused(502, UNAVAILABLE);
   const { error, changed: differs, provenance: credit } = got.body as { error?: { message?: unknown }; changed?: unknown; provenance?: Details["credit"] };
   if (got.status !== 200) return refused(422, typeof error?.message === "string" ? error.message : "provenance-mcp refused the change.");
   if (differs !== true) return unchanged();
+  // Someone may have saved while provenance-mcp was asked.
+  if (changedSince()) return refused(409, changed);
   try {
-    const { result } = savePiece(db, piece, { base_version: current.version, credit }, { name: person, kind: "person" });
+    const { result } = savePiece(db, piece, { base_version: currentVersion(db, piece)!.version, credit }, { name: person, kind: "person" });
     if (result === "stale") return refused(409, "Someone saved a newer version just now. Try again.");
     return result === "saved" ? { status: 303, body: "", location: address(piece) } : unchanged();
   } catch (error) {

@@ -102,10 +102,20 @@ describe("the credit page", () => {
       expect([got.status, got.text.includes("Someone changed it after you opened this page"), got.text.includes(JSON.stringify(WITH_ANA))]).toEqual([409, true, true]);
     }
     expect(provenance.edit).not.toHaveBeenCalled();
-    // Saved by someone else while provenance-mcp was asked.
-    provenance.edit.mockImplementationOnce(async () => (put({ source: "# Tides 3\n" }), { status: 200, body: { provenance: CLAUDE, changed: true, view: {} } }));
-    expect((await save(JSON.stringify(FIELDS), now().version)).status).toBe(409);
-    expect(now()).toMatchObject({ number: 4, credit: WITH_ANA });
+  });
+
+  it("keeps what someone else saves while provenance-mcp is asked", async () => {
+    const meanwhile = (request: object) =>
+      provenance.edit.mockImplementationOnce(async () => (put(request), { status: 200, body: { provenance: WITH_ANA, changed: true, view: {} } }));
+    meanwhile({ source: "# Tides 2\n", stage: "draft" });
+    expect((await save(JSON.stringify(FIELDS))).status).toBe(303);
+    expect(now()).toMatchObject({ number: 3, source: "# Tides 2\n", stage: "draft", credit: WITH_ANA });
+
+    const other = { contributors: ["Bo"] };
+    meanwhile({ credit: other });
+    const got = await save(JSON.stringify(FIELDS), now().version);
+    expect([got.status, got.text.includes("Someone changed it after you opened this page")]).toEqual([409, true]);
+    expect(now()).toMatchObject({ number: 4, credit: other });
   });
 
   it("says why when a change isn't saved", async () => {
@@ -133,7 +143,8 @@ describe("the credit page", () => {
 
   it("still shows the credit on a site without provenance-mcp", async () => {
     await start(null);
-    expect((await ask(PAGE)).text).toContain("Claude (generative)");
+    const shown = (await ask(PAGE)).text;
+    for (const part of ["Claude (generative)", "The editor hasn't loaded."]) expect(shown).toContain(part);
     expect((await ask("/elements/provenance-editor.js")).status).toBe(502);
     expect((await preview("{}")).status).toBe(503);
     expect((await save(JSON.stringify(FIELDS))).status).toBe(502);

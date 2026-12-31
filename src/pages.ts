@@ -44,6 +44,8 @@ const STYLE = new Html(`
   iframe { width: 100%; height: 80vh; border: 1px solid #8886; background: #fff; }
   /* Its own colours are for a light page, and its menus don't shrink. */
   provenance-editor { color-scheme: light; background: #fff; color: #111; border: 1px solid #8886; padding: .5rem .75rem; margin: 1rem 0; overflow-x: auto; }
+  /* Without its script there is nothing to save. With it, the element says itself when it can't be used. */
+  provenance-editor:not(:defined) ~ p, provenance-editor:defined .unloaded { display: none; }
 `);
 
 export function page(site: string, person: string, title: string, body: Html, script: string | null = null): string {
