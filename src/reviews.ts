@@ -52,6 +52,15 @@ export const listReviews = (db: DB, piece: string): Review[] => db.prepare(`${SE
 /** The last version that a person approved, or null. */
 export const approvedVersion = (reviews: Review[]): string | null => reviews.find((r) => r.decision === "approved")?.version ?? null;
 
+/**
+ * The changes a person asked for last, until a version is approved. They stand while the piece is revised and sent
+ * again, when its state no longer shows them.
+ */
+export function requestedChanges(reviews: Review[]): { version: string; note: string | null; by: string | null; at: string | null } | null {
+  const last = reviews.find((r) => r.decision);
+  return last?.decision === "changes" ? { version: last.version, note: last.note, by: last.decided_by, at: last.decided_at } : null;
+}
+
 /** Where a piece stands, from its current version and its reviews. */
 export function stateOf(current: string, reviews: Review[]): State {
   const latest = reviews.find((r) => r.version === current);

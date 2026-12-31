@@ -93,7 +93,22 @@ describe("a review", () => {
     expect((await send({ do: "changes", review: latest(), note: "Cite <the>\r\nfigure." })).status).toBe(303);
     expect((await ask("GET", PAGE)).text).toContain("Cite <the>\nfigure.");
     const read = await ask("GET", "/api/agent/pieces/tides", "", { authorization: `Bearer ${KEY}` });
-    expect(JSON.parse(read.text)).toMatchObject({ version: first, review: { state: "changes requested", approved_version: null, changes_requested: "Cite <the>\nfigure.", by: "Ana" } });
+    expect(JSON.parse(read.text)).toMatchObject({ version: first, review: { state: "changes requested", approved_version: null, changes_requested: { version: first, note: "Cite <the>\nfigure.", by: "Ana" } } });
+  });
+
+  it("keeps the changes asked for in an agent's sight until a version is approved", async () => {
+    const review = async () => JSON.parse((await ask("GET", "/api/agent/pieces/tides", "", { authorization: `Bearer ${KEY}` })).text).review;
+    expect((await review()).changes_requested).toBeNull();
+    await send({ do: "send", version: first });
+    await send({ do: "changes", review: latest(), note: "Cite it." });
+    const asked = { version: first, note: "Cite it.", by: "Ana", at: expect.any(String) };
+    await send({ do: "send", version: first });
+    expect(await review()).toEqual({ state: "in review", approved_version: null, changes_requested: asked });
+    const second = save({ base_version: first, source: "# Tides 2\n" });
+    expect(await review()).toEqual({ state: "draft", approved_version: null, changes_requested: asked });
+    await send({ do: "send", version: second });
+    await send({ do: "approve", review: latest() });
+    expect(await review()).toEqual({ state: "approved", approved_version: second, changes_requested: null });
   });
 
   it("approves only what the person saw", async () => {
@@ -109,6 +124,10 @@ describe("a review", () => {
     await refused("edited the text in Ghost");
     iasp.post.mockResolvedValueOnce({ answer: { outcome: "not in Ghost" } });
     await refused("isn't in Ghost any more");
+    for (const answer of [{ status: "draft", body_sha256: null }, { status: "draft" }]) {
+      iasp.post.mockResolvedValueOnce({ answer });
+      await refused("gave no fingerprint");
+    }
     iasp.post.mockResolvedValueOnce({ problem: "iasp-mcp can't be reached right now." });
     await refused("can't be checked");
     await send({ do: "send", version: first });
@@ -149,9 +168,34 @@ describe("sending", () => {
     const got = await send({ do: "send", version: first });
     expect([got.status, got.text.includes("It wasn't sent. iasp-mcp answered: Ghost already has a post")]).toEqual([409, true]);
     expect(listReviews(db, "tides")).toEqual([]);
-    iasp.saveDraft.mockResolvedValue({ answer: DRAFT });
-    await send({ do: "send", version: first, post: " p9 " }); // the person says it is this piece's
+  });
+
+  it("takes over a post that a person names only when its tag shows that it is this piece's", async () => {
+    const name = () => send({ do: "send", version: first, post: " p9 " });
+    const others: [Awaited<ReturnType<Iasp["post"]>>, string][] = [
+      [{ answer: { status: "draft", tags: [{ name: "#cc-catalogue-seas" }, { name: "sea" }] } }, "doesn't have the tag #cc-catalogue-sea"],
+      [{ answer: { status: "draft" } }, "doesn't have the tag"],
+      [{ answer: { outcome: "not in Ghost" } }, "Ghost has no post with the id p9"],
+      [{ problem: "iasp-mcp can't be reached right now." }, "can't be checked. iasp-mcp can't be reached"],
+    ];
+    for (const [answer, reason] of others) {
+      iasp.post.mockResolvedValueOnce(answer);
+      const got = await name();
+      expect([got.status, got.text.includes(reason)], reason).toEqual([409, true]);
+    }
+    expect([iasp.saveDraft.mock.calls.length, listReviews(db, "tides").length]).toEqual([0, 0]);
+    iasp.post.mockResolvedValueOnce({ answer: { status: "draft", tags: [{ name: "Sea" }, { name: "#cc-catalogue-sea" }] } });
+    expect((await name()).status).toBe(303);
+    expect(iasp.post).toHaveBeenLastCalledWith("p9");
     expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.anything(), "p9");
+  });
+
+  it("can't take over a post for a piece that isn't for anything", async () => {
+    expect((await ask("GET", PAGE)).text).toContain('name="post"');
+    const second = save({ base_version: first, for: null });
+    expect((await ask("GET", PAGE)).text).not.toContain('name="post"');
+    const got = await send({ do: "send", version: second, post: "p9" });
+    expect([got.status, got.text.includes("isn't for anything"), iasp.saveDraft.mock.calls.length]).toEqual([409, true, 0]);
   });
 
   it("isn't of a version that the person didn't see", async () => {

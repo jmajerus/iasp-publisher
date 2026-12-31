@@ -23,6 +23,7 @@ export interface GhostPost {
   /** `not in Ghost` when it was deleted. */
   outcome?: string;
   status?: string;
+  tags?: { name?: string }[];
   body_sha256?: string | null;
 }
 export type Outcome<T> = { answer: T } | { problem: string };

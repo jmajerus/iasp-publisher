@@ -36,6 +36,21 @@ async function inTurn<T>(piece: string, send: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Why the post that a person named can't take this piece's text, or null when it is its own. iasp-mcp tags a post with
+ * what its essay is for, and one piece here has each target, so the tag shows whose post it is. A wrong id would
+ * otherwise replace another draft.
+ */
+async function notItsPost(iasp: Iasp, target: FullVersion["for"], id: string): Promise<string | null> {
+  if (!target) return "A piece that isn't for anything can't take over a post, as nothing shows that the post is its own.";
+  const got = await iasp.post(id);
+  if ("problem" in got) return `Whether that post is this piece's can't be checked. ${got.problem}`;
+  if (got.answer.outcome === "not in Ghost") return `Ghost has no post with the id ${id}.`;
+  const tag = `#cc-${target.kind}-${target.id}`;
+  const { tags } = got.answer;
+  return Array.isArray(tags) && tags.some((t) => t?.name === tag) ? null : `The post with the id ${id} isn't this piece's: it doesn't have the tag ${tag}.`;
+}
+
 /** Sends the version. The answer is why not, or null when it is sent. */
 async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: string, version: string, givenPost: string, person: string): Promise<string | null> {
   const v = getVersion(db, piece, version);
@@ -46,7 +61,10 @@ async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: string, ver
     return null;
   }
   const known = listReviews(db, piece).find((r) => r.ghost)?.ghost?.id ?? null;
-  const got = await iasp.saveDraft(v, known ?? (givenPost || null));
+  const named = known === null && givenPost ? givenPost : null;
+  const trouble = named && (await notItsPost(iasp, v.for, named));
+  if (trouble) return `It wasn't sent. ${trouble}`;
+  const got = await iasp.saveDraft(v, known ?? named);
   if ("problem" in got) return `It wasn't sent. ${got.problem}`;
   recordReview(db, piece, version, got.answer, sender);
   return null;
@@ -58,6 +76,7 @@ async function changedInGhost(iasp: Iasp, review: Review): Promise<string | null
   const got = await iasp.post(review.ghost.id);
   if ("problem" in got) return `Whether the draft in Ghost is still the one that was sent can't be checked. ${got.problem}`;
   if (got.answer.outcome === "not in Ghost") return "The draft isn't in Ghost any more. Send the piece again.";
+  if (!got.answer.body_sha256) return "Whether the draft in Ghost is still the one that was sent can't be checked: iasp-mcp gave no fingerprint of its text. Look at the draft in Ghost.";
   if (got.answer.body_sha256 !== review.ghost.rendered_sha256) return "Someone edited the text in Ghost after it was sent. Put that edit into the source and send it again, or else it is lost.";
   return null;
 }
@@ -94,7 +113,7 @@ ${textarea(`name="note" class="short" maxlength="${MAX_NOTE}"`, "What should cha
 <p><button name="do" value="changes">Ask for changes</button></p></form>`
 }
 <form method="post"><input type="hidden" name="version" value="${v.version}">
-${ghostDrafts && !known && html`<p><label>If it has a post in Ghost already, that post's id: <input name="post" maxlength="50" pattern="[0-9a-f]{24}"></label> <span class="quiet">Leave it empty to make a new draft.</span></p>`}
+${ghostDrafts && !known && v.for && html`<p><label>If it has a post in Ghost already, that post's id: <input name="post" maxlength="50" pattern="[0-9a-f]{24}"></label> <span class="quiet">Leave it empty to make a new draft.</span></p>`}
 <p><button name="do" value="send">${latest ? "Send again" : `Send version ${v.number} for review`}</button>${ghostDrafts && html` <span class="quiet">This ${known ? "replaces the text of its Ghost draft" : "makes a draft in Ghost"}. Nothing is published.</span>`}</p></form>
 ${
   reviews.length > 0 &&
