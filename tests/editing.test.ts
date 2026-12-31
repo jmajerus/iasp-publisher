@@ -126,10 +126,11 @@ describe("changing a piece", () => {
   });
 
   it("previews the text without saving it, and saves without iasp-mcp", async () => {
-    const first = save("tides", { base_version: null, source: "One.\n" });
+    const kept = { bibtex_content: "@b{c}", credit: { contributors: ["Ana"] } };
+    const first = (savePiece(db, "tides", { base_version: null, source: "One.\n", csl: "x", ...kept }, { name: "Ana", kind: "person" }) as { version: string }).version;
     iasp.preview.mockResolvedValueOnce({ answer: { html: "<p>Seen</p>", issues: [{ severity: "warning", code: "x", line: 1, message: "Look" }], warnings: [] } });
-    const seen = await send("/pieces/tides/edit", { do: "preview", base_version: first, source: "Two.\n", stage: "draft" });
-    expect(iasp.preview).toHaveBeenCalledWith("Two.\n", "draft");
+    const seen = await send("/pieces/tides/edit", { do: "preview", base_version: first, source: "Two.\n", stage: "draft", bibtex_content: "@b{c}" });
+    expect(iasp.preview).toHaveBeenCalledWith("Two.\n", expect.objectContaining({ ...kept, stage: "draft", csl: null }));
     expect([seen.status, read(seen.text).includes("<p>Seen</p>"), seen.text.includes("Look"), field(seen.text, "source")]).toEqual([200, true, true, "Two.\n"]);
     expect(listVersions(db, "tides")).toHaveLength(1);
     expect(read((await send("/pieces/tides/edit", { do: "preview", base_version: first, source: "Two.\n" })).text)).toContain("There is no preview");

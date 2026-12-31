@@ -58,7 +58,7 @@ The three for reading a piece take `?version=` for an earlier version.
 - **Line endings stay as they were.** Browsers change them all, so the app puts them back. Only a source that mixes both kinds comes out with one.
 - **Only this site's own form can save.** The browser says which site a request came from (`Origin`, or `Sec-Fetch-Site` where it sends that), and any other is refused.
 - **iasp-mcp does the checking, rendering and comparing**, through its [endpoints for editors](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-api.md). `IASP_MCP_URL` is its address. Without an answer from it, the pages still show the sources.
-- **The preview is incomplete.** Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.
+- **The preview is the whole piece**: quotes checked against the saved ones, notes from the library's records, the credit line and web images. iasp-mcp looks all of that up. What it can't get is listed under the checks, and the rest still shows. The site's own look isn't in it.
 - **A source is never trusted.** The pages show it as text. The preview is in a sandboxed frame that runs no scripts and loads nothing.
 
 ## Changing the credit

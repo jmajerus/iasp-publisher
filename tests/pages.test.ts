@@ -112,11 +112,12 @@ describe("a piece", () => {
 
 describe("the preview", () => {
   it("is in a frame that can run nothing, with what the checks found", async () => {
-    const version = save("tides", { base_version: null, source: "One.\n", stage: "draft" });
+    const details = { stage: "draft", csl: "chicago-author-date", bibtex_content: "@book{a}", credit: { contributors: ["Ana"] } } satisfies Partial<SaveRequest>;
+    const version = save("tides", { base_version: null, source: "One.\n", ...details });
     const issue = { severity: "error", code: "x", line: 1, message: "Bad <i>", suggestion: "Do & this" };
     iasp.preview.mockResolvedValue({ answer: { html: `<p title="a">${NASTY}</p>`, issues: [issue], warnings: ["Said <b>"] } });
     const { text, csp } = await get("/pieces/tides/preview");
-    expect(iasp.preview).toHaveBeenCalledWith("One.\n", "draft");
+    expect(iasp.preview).toHaveBeenCalledWith("One.\n", expect.objectContaining(details));
     expect(read(/<iframe sandbox="" title="Preview" srcdoc="([^"]*)"><\/iframe>/.exec(text)![1])).toBe(`<p title="a">${NASTY}</p>`);
     expect(text).toContain(`<a href="/pieces/tides?version=${version}#L1">line 1</a>`);
     expect(text).toContain("Bad &#60;i&#62;");
@@ -190,9 +191,9 @@ describe("iasp-mcp", () => {
       }),
     );
     const real = iaspAt(address);
-    expect(await real.preview("a", "draft")).toMatchObject({ answer: { html: "<p>" } });
+    expect(await real.preview("a", { stage: "draft", csl: "x", bibtex_content: "@b{c}", credit: { contributors: ["Ana"] } })).toMatchObject({ answer: { html: "<p>" } });
     expect(await real.compare("a", "b", null)).toMatchObject({ answer: { changes: [] } });
-    expect(asked).toEqual([["/api/editor/preview", { source: "a", stage: "draft" }], ["/api/editor/compare", { before: "a", after: "b" }]]);
+    expect(asked).toEqual([["/api/editor/preview", { source: "a", look_up: true, stage: "draft", csl: "x", bibtex_content: "@b{c}", credit: { provenance: { contributors: ["Ana"] }, placement: "titlepage" } }], ["/api/editor/compare", { before: "a", after: "b" }]]);
 
     iasp.element.mockImplementation(real.element);
     expect(await get("/elements/iasp-editor.js")).toMatchObject({ status: 200, type: "text/javascript; charset=utf-8", text: "script" });
@@ -201,7 +202,7 @@ describe("iasp-mcp", () => {
   it("can fail in any way without an error here", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const answering = (status: number, body: string) => listen(http.createServer((_, res) => void res.writeHead(status).end(body)));
-    const problem = async (address: string | null) => ((await iaspAt(address, 200).preview("a", null)) as { problem: string }).problem;
+    const problem = async (address: string | null) => ((await iaspAt(address, 200).preview("a", { stage: null, csl: null, bibtex_content: null, credit: null })) as { problem: string }).problem;
     expect(await problem(null)).toContain("isn't set up");
     expect(await problem("http://127.0.0.1:1")).toContain("can't be reached");
     expect(await problem(await listen(http.createServer(() => {})))).toContain("can't be reached");

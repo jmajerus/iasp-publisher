@@ -1,4 +1,4 @@
-import type { FullVersion, Target } from "./pieces.js";
+import type { Details, FullVersion, Target } from "./pieces.js";
 import type { GhostDraft } from "./reviews.js";
 
 /**
@@ -26,10 +26,13 @@ export interface GhostPost {
   tags?: { name?: string }[];
   body_sha256?: string | null;
 }
+/** What the preview takes from a version, besides the source. */
+export type PreviewDetails = Pick<Details, "stage" | "csl" | "bibtex_content" | "credit">;
 export type Outcome<T> = { answer: T } | { problem: string };
 
 export interface Iasp {
-  preview(source: string, stage: string | null): Promise<Outcome<Preview>>;
+  /** With the saved quotes, library records, credit line and web images that iasp-mcp looks up for it. */
+  preview(source: string, details: PreviewDetails): Promise<Outcome<Preview>>;
   /** What `<iasp-changes>` shows, passed on as it is. */
   compare(before: string, after: string, stage: string | null): Promise<Outcome<{ changes: unknown[] }>>;
   /** The script that defines `<iasp-changes>`. No copy is kept here, so it always fits the answers. */
@@ -107,9 +110,16 @@ export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
   const isDraft = (a: Record<string, unknown>) =>
     typeof a.id === "string" && typeof a.title === "string" && [a.preview_url, a.editor_url, a.url_when_published].every(isLink) && /^[0-9a-f]{64}$/.test(String(a.rendered_sha256)) && Array.isArray(a.warnings);
   const withStage = (stage: string | null) => (stage ? { stage } : {});
+  /** The same for the preview and the draft, so that they agree. */
+  const withDetails = (d: PreviewDetails) => ({
+    ...withStage(d.stage),
+    ...(d.csl ? { csl: d.csl } : {}),
+    ...(d.bibtex_content ? { bibtex_content: d.bibtex_content } : {}),
+    ...(d.credit ? { credit: { provenance: d.credit, placement: "titlepage" } } : {}),
+  });
   return {
-    preview: (source, stage) =>
-      askJson("/api/editor/preview", { source, ...withStage(stage) }, (a) => typeof a.html === "string" && Array.isArray(a.issues) && a.issues.every(isObject) && Array.isArray(a.warnings)),
+    preview: (source, details) =>
+      askJson("/api/editor/preview", { source, look_up: true, ...withDetails(details) }, (a) => typeof a.html === "string" && Array.isArray(a.issues) && a.issues.every(isObject) && Array.isArray(a.warnings)),
     compare: (before, after, stage) => askJson("/api/editor/compare", { before, after, ...withStage(stage) }, (a) => Array.isArray(a.changes)),
     element: () => ask(ELEMENT_PATH),
     saveDraft: async (v, post, notFor) => {
@@ -120,10 +130,7 @@ export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
             markdown: v.source,
             ...(v.for ? { for: v.for } : {}),
             ...(notFor.length ? { not_for: notFor } : {}),
-            ...withStage(v.stage),
-            ...(v.csl ? { csl: v.csl } : {}),
-            ...(v.bibtex_content ? { bibtex_content: v.bibtex_content } : {}),
-            ...(v.credit ? { credit: { provenance: v.credit, placement: "titlepage" } } : {}),
+            ...withDetails(v),
             ...at,
           },
           isDraft,

@@ -1,6 +1,6 @@
 import type { DB } from "./db.js";
 import { Html, html } from "./html.js";
-import { ELEMENT_PATH, type Iasp, type Issue } from "./iasp.js";
+import { ELEMENT_PATH, type Iasp, type Issue, type PreviewDetails } from "./iasp.js";
 import { currentVersion, type Details, type FullVersion, getVersion, listPieces, listVersions, PIECE_NAME, type Target, type Version } from "./pieces.js";
 import { awaitingReview, listReviews, stateOf } from "./reviews.js";
 import { titleOf } from "./title.js";
@@ -167,15 +167,15 @@ const issueRow = (i: Issue, lines: string | null) =>
   html`<tr><td>${typeof i.line === "number" && (lines === null ? `line ${i.line}` : html`<a href="${lines}#L${i.line}">line ${i.line}</a>`)}</td><td><span class="${i.severity === "error" && "error"}">${i.severity}</span></td><td>${i.message}${i.suggestion && html`<br><span class="quiet">${i.suggestion}</span>`}</td></tr>`;
 
 /** What iasp-mcp finds in a source, and its preview. `lines` is a page that shows the source with line numbers. */
-export async function previewOf(iasp: Iasp, source: string, stage: string | null, lines: string | null = null): Promise<Html> {
-  const got = await iasp.preview(source, stage);
+export async function previewOf(iasp: Iasp, source: string, details: PreviewDetails, lines: string | null = null): Promise<Html> {
+  const got = await iasp.preview(source, details);
   if ("problem" in got) return html`${problem(`There is no preview: ${got.problem}`)}
 ${numbered(source)}`;
   const { html: document, issues, warnings } = got.answer;
   return html`<h2>Checks</h2>
 ${issues.length || warnings.length ? html`<table><tbody>${issues.map((i) => issueRow(i, lines))}${warnings.map((w) => html`<tr><td></td><td>renderer</td><td>${String(w)}</td></tr>`)}</tbody></table>` : html`<p>Nothing to report.</p>`}
 <h2>Preview</h2>
-<p class="quiet">This isn't how it will look on the site. Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.</p>
+<p class="quiet">This is what it says, with its notes, credit and images. The site it is published on has its own look.</p>
 <iframe sandbox="" title="Preview" srcdoc="${document}"></iframe>`;
 }
 
@@ -242,7 +242,7 @@ export async function readingPage(db: DB, site: string, person: string, iasp: Ia
   if (!current || !v) return answer(NOT_FOUND);
 
   let body: Html;
-  if (view === "preview") body = await previewOf(iasp, v.source, v.stage, address(piece, "", { version: v.version }));
+  if (view === "preview") body = await previewOf(iasp, v.source, v, address(piece, "", { version: v.version }));
   else if (view === "changes") {
     const from = url.searchParams.get("from") ?? v.base;
     const before = from === null ? null : getVersion(db, piece, from);
