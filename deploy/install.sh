@@ -58,6 +58,13 @@ stop_app() {
   return 1
 }
 
+# Starts the app. systemd refuses a sixth start within ten seconds, to end crash loops; these are meant, so they don't
+# count, or a roll-back could be the one that is refused.
+start_app() {
+  systemctl reset-failed iasp-publisher.service 2>/dev/null || true
+  systemctl start iasp-publisher.service
+}
+
 mkdir "$release" # fails if there is one of that name, which then isn't this script's to remove
 trap 'rm -rf "$archive" "$release"' EXIT
 tar xzf "$archive" -C "$release"
@@ -105,7 +112,7 @@ roll_back() {
   if [ -n "$previous" ]; then
     ln -sfn "$previous" "$base/current"
     install_units "$previous"
-    systemctl start iasp-publisher.service
+    start_app
     if healthy "$port" "$(basename "$previous")"; then echo "Release $(basename "$previous") is running again." >&2
     else echo "Release $(basename "$previous") did not come back: see journalctl -u iasp-publisher." >&2; fi
   else
@@ -134,7 +141,8 @@ stop_trial
 ln -sfn "$release" "$base/current"
 install_units "$release"
 systemctl enable --quiet iasp-publisher.service iasp-publisher-backup.timer
-systemctl start iasp-publisher.service iasp-publisher-backup.timer
+systemctl start iasp-publisher-backup.timer
+start_app
 healthy "$port" "$id"
 trap - EXIT
 
