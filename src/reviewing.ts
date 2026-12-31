@@ -4,7 +4,7 @@ import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
 import type { Iasp } from "./iasp.js";
 import { address, heading, NOT_FOUND, type Page, page, problem, textarea, when } from "./pages.js";
-import { currentVersion, type FullVersion, getVersion, PIECE_NAME } from "./pieces.js";
+import { currentVersion, formerTargets, type FullVersion, getVersion, PIECE_NAME } from "./pieces.js";
 import { approvedVersion, decide, listReviews, otherPieceOf, recordReview, type Refusal, type Review, stateOf } from "./reviews.js";
 import type { Settings } from "./settings.js";
 import { titleOf } from "./title.js";
@@ -66,10 +66,11 @@ async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: string, ver
     return null;
   }
   const known = listReviews(db, piece).find((r) => r.ghost)?.ghost?.id ?? null;
+  const notFor = formerTargets(db, piece); // of this version: a newer one may be saved while Ghost is asked
   const named = known === null && givenPost ? givenPost : null;
   const trouble = named && (await notItsPost(db, iasp, piece, v.for, named));
   if (trouble) return `It wasn't sent. ${trouble}`;
-  const got = await iasp.saveDraft(v, known ?? named);
+  const got = await iasp.saveDraft(v, known ?? named, notFor);
   if ("problem" in got) return `It wasn't sent. ${got.problem}`;
   recordReview(db, piece, version, got.answer, sender);
   return null;

@@ -67,7 +67,7 @@ describe("a review", () => {
     expect((await ask("GET", PAGE)).text).toContain("Draft.");
     const sent = await send({ do: "send", version: first });
     expect([sent.status, sent.headers.location]).toEqual([303, PAGE]);
-    expect(iasp.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ source: "# Tides\n", version: first }), null);
+    expect(iasp.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ source: "# Tides\n", version: first }), null, []);
     const waiting = await ask("GET", PAGE);
     for (const shown of ["In review.", DRAFT.preview_url, DRAFT.editor_url, "Look <here>.", "Ana sent it"]) expect(waiting.text).toContain(shown);
     expect((await ask("GET", "/")).text).toContain("Awaiting review");
@@ -81,7 +81,7 @@ describe("a review", () => {
     expect((await ask("GET", PAGE)).text).toContain(`/pieces/tides/changes?version=${second}&from=${first}`);
     expect([state(), approvedVersion(listReviews(db, "tides"))]).toEqual(["changed since approval", first]);
     await send({ do: "send", version: second });
-    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.objectContaining({ version: second }), "p1"); // the same post
+    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.objectContaining({ version: second }), "p1", []); // the same post
   });
 
   it("can ask for changes, and an agent can read them", async () => {
@@ -210,7 +210,7 @@ describe("sending", () => {
     iasp.post.mockResolvedValueOnce({ answer: { status: "draft", tags: [{ name: "Sea" }, { name: "#cc-catalogue-sea" }] } });
     expect((await name()).status).toBe(303);
     expect(iasp.post).toHaveBeenLastCalledWith("p9");
-    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.anything(), "p9");
+    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.anything(), "p9", []);
   });
 
   it("doesn't take over a post that may be another piece's", async () => {
@@ -262,7 +262,33 @@ describe("sending", () => {
     expect([listReviews(db, "tides").length, state()]).toEqual([1, "draft"]);
     expect((await ask("GET", "/")).text).not.toContain("Awaiting review");
     await send({ do: "send", version: currentVersion(db, "tides")!.version });
-    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.anything(), "p1");
+    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.anything(), "p1", []);
+  });
+
+  it("says what the piece was for before, so that the post loses those tags", async () => {
+    const moon = { kind: "catalogue", id: "moon" }, sea = { kind: "catalogue", id: "sea" };
+    const sendNow = async () => {
+      await send({ do: "send", version: currentVersion(db, "tides")!.version });
+      return iasp.saveDraft.mock.calls.at(-1)!.slice(1);
+    };
+    expect(await sendNow()).toEqual([null, []]);
+    const second = save({ base_version: first, for: moon });
+    expect(await sendNow()).toEqual(["p1", [sea]]);
+    const third = save({ base_version: second, for: null });
+    expect(await sendNow()).toEqual(["p1", [moon, sea]]);
+    save({ base_version: third, for: sea });
+    expect(await sendNow()).toEqual(["p1", [moon]]);
+    savePiece(db, "waves", { base_version: null, source: "w", for: moon }, agent, ["catalogue"]);
+    expect(await sendNow()).toEqual(["p1", [moon]]); // another piece's target doesn't matter here
+  });
+
+  it("goes by the version that is sent when a newer one is saved while the named post is looked up", async () => {
+    iasp.post.mockImplementationOnce(async () => {
+      save({ base_version: first, for: { kind: "catalogue", id: "moon" } });
+      return { answer: { status: "draft", tags: [{ name: "#cc-catalogue-sea" }] } };
+    });
+    expect((await send({ do: "send", version: first, post: "p9" })).status).toBe(303);
+    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.objectContaining({ version: first }), "p9", []);
   });
 
   it("twice at once makes one post", async () => {
@@ -316,12 +342,12 @@ describe("iasp-mcp's Ghost tools", () => {
   it("are asked for a new draft with everything that changes how it reads", async () => {
     const v2 = save({ base_version: first, source: "x\n", stage: "draft", csl: "apa", bibtex_content: "@book{a}", credit: { contributors: ["Ana"] } }, ana);
     const real = await mcp(() => ({ json: { ...DRAFT, action: "created", stylesheet: "linked" } }));
-    expect(await real.saveDraft(currentVersion(db, "tides")!, null)).toEqual({ answer: DRAFT });
+    expect(await real.saveDraft(currentVersion(db, "tides")!, null, [{ kind: "catalogue", id: "moon" }])).toEqual({ answer: DRAFT });
     expect(currentVersion(db, "tides")!.version).toBe(v2);
     expect(calls).toEqual([
       {
         name: "publish_to_ghost",
-        arguments: { markdown: "x\n", for: { kind: "catalogue", id: "sea" }, stage: "draft", csl: "apa", bibtex_content: "@book{a}", credit: { provenance: { contributors: ["Ana"] }, placement: "titlepage" }, create_only: true },
+        arguments: { markdown: "x\n", for: { kind: "catalogue", id: "sea" }, not_for: [{ kind: "catalogue", id: "moon" }], stage: "draft", csl: "apa", bibtex_content: "@book{a}", credit: { provenance: { contributors: ["Ana"] }, placement: "titlepage" }, create_only: true },
       },
     ]);
   });
@@ -329,10 +355,10 @@ describe("iasp-mcp's Ghost tools", () => {
   it("make a new draft when the known post was deleted, but not after another failure", async () => {
     const v = currentVersion(db, "tides")!;
     const gone = await mcp((_, args) => (args.post_id ? { error: "Ghost has no post with id 'p1'; leave post_id out to create a new draft." } : { json: { ...DRAFT, id: "p2" } }));
-    expect(await gone.saveDraft(v, "p1")).toMatchObject({ answer: { id: "p2" } });
+    expect(await gone.saveDraft(v, "p1", [])).toMatchObject({ answer: { id: "p2" } });
     expect(calls.map((c) => [c.arguments.post_id, c.arguments.create_only])).toEqual([["p1", undefined], [undefined, true]]);
     const live = await mcp(() => ({ error: "The Ghost post 'tides' is published, and publish_to_ghost only writes drafts." }));
-    expect(await live.saveDraft(v, "p1")).toEqual({ problem: "iasp-mcp answered: The Ghost post 'tides' is published, and publish_to_ghost only writes drafts." });
+    expect(await live.saveDraft(v, "p1", [])).toEqual({ problem: "iasp-mcp answered: The Ghost post 'tides' is published, and publish_to_ghost only writes drafts." });
     expect(calls).toHaveLength(1);
   });
 
@@ -340,7 +366,7 @@ describe("iasp-mcp's Ghost tools", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const v = currentVersion(db, "tides")!;
     for (const json of [{}, null, { ...DRAFT, rendered_sha256: "x" }, { ...DRAFT, editor_url: "javascript:alert(1)" }, { ...DRAFT, preview_url: undefined }]) {
-      expect(await (await mcp(() => ({ json }))).saveDraft(v, null), JSON.stringify(json)).toEqual({ problem: "iasp-mcp's answer can't be read." });
+      expect(await (await mcp(() => ({ json }))).saveDraft(v, null, []), JSON.stringify(json)).toEqual({ problem: "iasp-mcp's answer can't be read." });
     }
     expect(await (await mcp(() => ({ raw: '{"jsonrpc":"2.0","id":1,"error":{"message":"Tool not found"}}' }))).post("p1")).toEqual({ problem: "iasp-mcp answered: Tool not found" });
     expect(await (await mcp(() => ({ json: { status: "published", body_sha256: SHA } }))).post("p1")).toEqual({ answer: { status: "published", body_sha256: SHA } });

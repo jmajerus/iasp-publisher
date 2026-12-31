@@ -1,4 +1,4 @@
-import type { FullVersion } from "./pieces.js";
+import type { FullVersion, Target } from "./pieces.js";
 import type { GhostDraft } from "./reviews.js";
 
 /**
@@ -37,8 +37,9 @@ export interface Iasp {
   /**
    * Renders a version into a Ghost draft. With no post named it makes a new one, and never writes over a post that
    * is there, which may be made from someone else's source. It can't publish, nor change a published post.
+   * `notFor` is what the piece was for before: the post would otherwise keep those tags, and be linked there too.
    */
-  saveDraft(version: FullVersion, post: string | null): Promise<Outcome<GhostDraft>>;
+  saveDraft(version: FullVersion, post: string | null, notFor: Target[]): Promise<Outcome<GhostDraft>>;
   post(id: string): Promise<Outcome<GhostPost>>;
 }
 
@@ -111,13 +112,14 @@ export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
       askJson("/api/editor/preview", { source, ...withStage(stage) }, (a) => typeof a.html === "string" && Array.isArray(a.issues) && a.issues.every(isObject) && Array.isArray(a.warnings)),
     compare: (before, after, stage) => askJson("/api/editor/compare", { before, after, ...withStage(stage) }, (a) => Array.isArray(a.changes)),
     element: () => ask(ELEMENT_PATH),
-    saveDraft: async (v, post) => {
+    saveDraft: async (v, post, notFor) => {
       const send = (at: object) =>
         tool<GhostDraft>(
           "publish_to_ghost",
           {
             markdown: v.source,
             ...(v.for ? { for: v.for } : {}),
+            ...(notFor.length ? { not_for: notFor } : {}),
             ...withStage(v.stage),
             ...(v.csl ? { csl: v.csl } : {}),
             ...(v.bibtex_content ? { bibtex_content: v.bibtex_content } : {}),
