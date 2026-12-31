@@ -24,9 +24,13 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
 const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 const SSH = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"];
 
-/** Runs a bash script as root on `host`, with `input` as its standard input. */
+/**
+ * Runs a bash script as root on `host`, with `input` as its standard input. It runs as a systemd unit: systemd refuses a
+ * second one of that name, and the script goes on if the connection drops.
+ */
 function asRoot(host, script, args = [], input) {
-  const command = ["sudo", "-n", "bash", "-c", script, "iasp-publisher", ...args].map(quote).join(" ");
+  const unit = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--expand-environment=no", "--setenv=HOME=/root", "--unit=iasp-publisher-deploy"];
+  const command = ["sudo", "-n", ...unit, "bash", "-c", script, "iasp-publisher", ...args].map(quote).join(" ");
   const { status, error } = spawnSync("ssh", [...SSH, `${USER}@${host}`, command], { input, stdio: [input === undefined ? "ignore" : "pipe", "inherit", "inherit"] });
   if (error) throw error;
   if (status !== 0) throw new Error(`${host}: the script ended with ${status}.`);
@@ -39,19 +43,17 @@ async function sendSettings(instance, host) {
   if (!existsSync(file)) throw new Error(`There is no .env.${instance}. Copy .env.example to it and fill it in.`);
   const text = readFileSync(file, "utf8");
   run("npm", ["run", "build"]);
-  const { readContainerSettings } = await import(join(root, "dist", "settings.js"));
-  readContainerSettings(parseEnv(text)); // throws on anything the server would refuse
+  const { readSettings } = await import(join(root, "dist", "settings.js"));
+  readSettings({ ...parseEnv(text), PUBLISHER_DB: "set by the service" }); // throws on anything the server would refuse
   asRoot(
     host,
     `set -euo pipefail
 umask 027
-exec 9< /etc/iasp-publisher # the lock that install.sh describes
-flock -w 60 9 || { echo "A deploy, restore or backup is running on this container." >&2; exit 1; }
 cat > /etc/iasp-publisher/env.new
 chown root:publisher /etc/iasp-publisher/env.new
 mv /etc/iasp-publisher/env.new /etc/iasp-publisher/env
 echo "Settings sent."
-if systemctl is-active --quiet iasp-publisher.service; then systemctl reset-failed iasp-publisher.service; systemctl restart iasp-publisher.service; echo "Restarted."; fi`,
+if systemctl is-active --quiet iasp-publisher.service; then systemctl restart iasp-publisher.service; echo "Restarted."; fi`,
     [],
     text,
   );
@@ -69,7 +71,7 @@ function deploy(host) {
     writeFileSync(join(work, "release.json"), JSON.stringify(release));
     const archive = join(work, `${id}.tgz`);
     run("tar", ["czf", archive, "-C", root, "dist", "deploy", "package.json", "package-lock.json", "-C", work, "release.json"]);
-    const sent = `/home/${USER}/iasp-publisher-${id}.tgz`;
+    const sent = `/tmp/iasp-publisher-${id}.tgz`;
     run("scp", ["-q", ...SSH, archive, `${USER}@${host}:${sent}`]);
     asRoot(host, script("install.sh"), [id, sent]);
   } finally {

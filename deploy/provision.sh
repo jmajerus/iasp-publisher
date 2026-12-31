@@ -6,7 +6,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -q
 # better-sqlite3 has no ready-made build for every system, so npm may compile it.
-apt-get install -y -q ca-certificates curl gnupg build-essential python3
+apt-get install -y -q ca-certificates curl gnupg build-essential python3 sqlite3
 # As package.json asks: 22.12 or later.
 if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 12) ? 0 : 1)' 2>/dev/null; then
   install -d -m 0755 /etc/apt/keyrings
@@ -17,7 +17,7 @@ if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number
 fi
 
 id publisher >/dev/null 2>&1 || useradd --system --home-dir /var/lib/iasp-publisher --shell /usr/sbin/nologin publisher
-install -d -o publisher -g publisher -m 0750 /var/lib/iasp-publisher /var/lib/iasp-publisher/backups
+install -d -o publisher -g publisher -m 0750 /var/lib/iasp-publisher
 install -d -m 0755 /opt/iasp-publisher /opt/iasp-publisher/releases
 install -d -o root -g publisher -m 0750 /etc/iasp-publisher
 echo "$(hostname) is set up, with Node $(node --version)."

@@ -49,15 +49,12 @@ export function migrate(db: DB): void {
   db.transaction(() => {
     const from = schemaVersion(db);
     if (from > SCHEMA_VERSION) {
-      throw new Error(`The database has schema ${from}, and this release knows only up to ${SCHEMA_VERSION}. Run the release that made it, or restore the backup made before it.`);
+      throw new Error(`The database has schema ${from}, and this release knows only up to ${SCHEMA_VERSION}. Run the release that made it, or put back the database from before it.`);
     }
     for (const sql of MIGRATIONS.slice(from)) db.exec(sql);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }).immediate();
 }
-
-/** A database that is there already, as it is: whatever its schema, and without changing it. */
-export const openExisting = (path: string): DB => new Database(path, { fileMustExist: true, timeout: 5000 });
 
 export function openDb(path: string): DB {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
