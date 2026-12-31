@@ -1,5 +1,6 @@
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
+import { AGENT_API, answerAgent } from "./agent-api.js";
 import { type DB, schemaVersion } from "./db.js";
 import type { Settings } from "./settings.js";
 import { type SignIn, SignInError } from "./sign-in.js";
@@ -61,15 +62,23 @@ const homePage = (site: string, name: string) => `<!DOCTYPE html>
 </html>
 `;
 
-export function createServer(db: DB, { site }: Pick<Settings, "site">, signIn: SignIn): http.Server {
+export function createServer(db: DB, { site, agentKey }: Pick<Settings, "site" | "agentKey">, signIn: SignIn): http.Server {
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-    const path = (req.url ?? "/").split("?")[0];
+    const target = req.url ?? "/";
+    if (!URL.canParse(target, "http://localhost")) return sendJson(req, res, 400, { error: "The address can't be read." });
+    const url = new URL(target, "http://localhost");
+    const path = url.pathname;
     const reading = req.method === "GET" || req.method === "HEAD";
     const wrongMethod = () => sendJson(req, res, 405, { error: "Use GET." }, { allow: "GET, HEAD" });
 
     if (path === "/health") {
       if (!reading) return wrongMethod();
       const { status, body } = health(db, site);
+      return sendJson(req, res, status, body);
+    }
+
+    if (path.startsWith(AGENT_API)) {
+      const { status, body } = await answerAgent(db, site, agentKey, req, url);
       return sendJson(req, res, status, body);
     }
 

@@ -55,7 +55,7 @@ beforeAll(async () => {
   signing = pair.privateKey;
   keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), alg: "RS256", kid: "one" }] });
   db = openDb(":memory:");
-  server = createServer(db, { site: "essays" }, accessSignIn({ accessTeam: TEAM, people }, keys));
+  server = createServer(db, { site: "essays", agentKey: null }, accessSignIn({ accessTeam: TEAM, people }, keys));
   base = await listen(server);
 });
 afterAll(() => {
@@ -132,7 +132,7 @@ describe("the server", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const closed = openDb(":memory:");
     closed.close();
-    const broken = createServer(closed, { site: "essays" }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
+    const broken = createServer(closed, { site: "essays", agentKey: null }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
     const res = await fetch(`${await listen(broken)}/health`);
     expect([res.status, ((await res.json()) as { ok: boolean }).ok]).toEqual([503, false]);
     broken.close();
@@ -173,6 +173,7 @@ describe("settings", () => {
       port: 8000,
       accessTeam: TEAM,
       people: expect.any(Map),
+      agentKey: null,
     });
     const { people: read } = readSettings({ ...ENV, PUBLISHER_PEOPLE: "Ana Example <Ana@example.org>, Ben <ben@example.org>," });
     expect([...read]).toEqual([["ana@example.org", "Ana Example"], ["ben@example.org", "Ben"]]);
