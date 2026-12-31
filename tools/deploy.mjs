@@ -51,7 +51,7 @@ cat > /etc/iasp-publisher/env.new
 chown root:publisher /etc/iasp-publisher/env.new
 mv /etc/iasp-publisher/env.new /etc/iasp-publisher/env
 echo "Settings sent."
-if systemctl is-active --quiet iasp-publisher.service; then systemctl restart iasp-publisher.service; echo "Restarted."; fi`,
+if systemctl is-active --quiet iasp-publisher.service; then systemctl reset-failed iasp-publisher.service; systemctl restart iasp-publisher.service; echo "Restarted."; fi`,
     [],
     text,
   );

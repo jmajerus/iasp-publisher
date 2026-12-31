@@ -47,7 +47,7 @@ sudo ls /var/lib/iasp-publisher/backups
 iasp-publisher restore /var/lib/iasp-publisher/backups/nightly-2026-12-31.db
 ```
 
-The backup is checked and brought up to date before the app stops. If the restore fails before the app is started on it, the database is put back as it was. The database it replaces is kept as `publisher.db.replaced-<time>`. These kept copies are never removed automatically.
+The backup is checked and brought up to date before the app stops. The database it replaces is kept as `publisher.db.replaced-<time>`. If the app doesn't answer on the restored one, the old one is put back, and the restored one is kept as `publisher.db.failed-<time>`. These kept copies are never removed automatically.
 
 ## Files on a container
 
