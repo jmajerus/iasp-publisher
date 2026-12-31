@@ -282,6 +282,15 @@ describe("sending", () => {
     expect(await sendNow()).toEqual(["p1", [moon]]); // another piece's target doesn't matter here
   });
 
+  it("goes by the version that is sent when a newer one is saved while the named post is looked up", async () => {
+    iasp.post.mockImplementationOnce(async () => {
+      save({ base_version: first, for: { kind: "catalogue", id: "moon" } });
+      return { answer: { status: "draft", tags: [{ name: "#cc-catalogue-sea" }] } };
+    });
+    expect((await send({ do: "send", version: first, post: "p9" })).status).toBe(303);
+    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.objectContaining({ version: first }), "p9", []);
+  });
+
   it("twice at once makes one post", async () => {
     iasp.saveDraft.mockImplementation(async () => {
       await new Promise((r) => setTimeout(r, 30));
