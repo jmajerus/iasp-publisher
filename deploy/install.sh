@@ -14,12 +14,17 @@ trap 'rm -f "$archive"' EXIT
 previous=$(readlink "$current" || true)
 
 mkdir "$release"
-tar xzf "$archive" -C "$release"
-# Packages may run scripts of their own as they are installed, so this is done as the app's user and not as root.
-chown -R publisher:publisher "$release"
-(cd "$release" && runuser -u publisher -- env HOME="$release/home" npm ci --omit=dev --no-audit --no-fund --loglevel=error)
-rm -rf "$release/home"
+tar xzf "$archive" -C "$release" --no-same-owner --no-same-permissions
+# Packages may run scripts of their own as they are installed. So that is done as the app's user, in a folder with
+# nothing else in it that root would use later.
+packages=$(mktemp -d)
+trap 'rm -rf "$archive" "$packages"' EXIT
+cp "$release/package.json" "$release/package-lock.json" "$packages"
+chown -R publisher:publisher "$packages"
+(cd "$packages" && runuser -u publisher -- env HOME="$packages" npm ci --omit=dev --no-audit --no-fund --loglevel=error)
+mv "$packages/node_modules" "$release"
 chown -R root:publisher "$release"
+chmod -R g-w,o-w "$release"
 
 copy_database() {
   rm -f "$copy"
