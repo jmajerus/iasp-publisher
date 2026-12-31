@@ -15,7 +15,10 @@ previous=$(readlink "$current" || true)
 
 mkdir "$release"
 tar xzf "$archive" -C "$release"
-(cd "$release" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
+# Packages may run scripts of their own as they are installed, so this is done as the app's user and not as root.
+chown -R publisher:publisher "$release"
+(cd "$release" && runuser -u publisher -- env HOME="$release/home" npm ci --omit=dev --no-audit --no-fund --loglevel=error)
+rm -rf "$release/home"
 chown -R root:publisher "$release"
 
 copy_database() {
