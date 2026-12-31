@@ -15,6 +15,16 @@ Everything that saves a piece calls `savePiece` in [`src/pieces.ts`](src/pieces.
 - A save sends the whole source, or a list of `{old_text, new_text}`.
 - The source is stored exactly as sent.
 
+A version also has these details. They change what readers see as the source does, so changing one makes a new version, and approving a version will approve them with it. A detail that a save leaves out stays as it was; `null` takes it out.
+
+| Detail | What it is |
+|---|---|
+| `for` | What the piece is written for: `{kind, id}`, such as the catalogue `tides`. Only one piece at a time can be for the same thing. `PUBLISHER_TARGETS` lists the kinds a site has; a blog has none |
+| `stage`, `csl`, `bibtex_content` | How iasp-mcp renders it, under the names of its arguments. `csl` is a style's name, never a path |
+| `credit` | Who wrote it, in [provenance-mcp's shape](https://github.com/jmajerus/provenance-mcp/blob/main/schema/provenance.schema.json). Only a person can change it |
+
+The title, summary and tags are in the source's front matter, where iasp-mcp reads them, and nowhere else.
+
 These are the [save rules](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-and-resolved-document.md#save-rules) that every application storing IASP follows. [`tests/save-rules.test.ts`](tests/save-rules.test.ts) runs iasp-mcp's test cases for them.
 
 A change to the database is a new entry at the end of `MIGRATIONS` in [`src/db.ts`](src/db.ts). An entry that has been released is never edited.
@@ -33,15 +43,16 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 
 | Request | What it does |
 |---|---|
-| `GET /api/agent/pieces?query=&limit=&offset=` | Lists pieces, the latest saved first |
+| `GET /api/agent/pieces?query=&for=&limit=&offset=` | Lists pieces, the latest saved first. `for=catalogue:tides` finds the one for that catalogue |
 | `GET /api/agent/pieces/<name>?version=` | Reads a piece: its current version, or the one named |
 | `GET /api/agent/pieces/<name>/versions` | Lists its versions, without their sources |
-| `POST /api/agent/pieces/<name>` | Saves a version: `base_version`, `source` or `changes`, and `saved_by` |
+| `POST /api/agent/pieces/<name>` | Saves a version: `base_version`, `saved_by`, and `source` or `changes`, or only details |
 
 - **Every save is recorded as an agent's.** The API has no way to approve or publish, and must never get one.
+- **It can't change the credit.** Agents can read it. Crediting the agent that saved isn't built yet; until then, a version says only who saved it.
 - **The key crosses the network in every request.** Over `http://`, use it only on a network you trust, as with the other services here; anywhere else, put HTTPS in front.
 - **It refuses anything that came through Cloudflare**, even with the key.
-- A save answers 201 (saved), 200 (unchanged), 409 (the piece has moved on; the answer has its current source) or 422 (the changes don't fit). A source can have 500,000 characters.
+- A save answers 201 (saved), 200 (unchanged), 409 (the piece has moved on; the answer has its current source and details) or 422 (the changes don't fit). A source can have 500,000 characters.
 
 ## Settings
 

@@ -11,6 +11,8 @@ export interface Settings {
   people: Map<string, string>;
   /** The key iasp-mcp shows when it passes on an agent's call; null when agents can't reach this instance. */
   agentKey: string | null;
+  /** The kinds of thing that a piece can be for, such as `catalogue`. Empty when pieces are for nothing, as on a blog. */
+  targets: string[];
 }
 
 export class SettingsError extends Error {}
@@ -52,6 +54,9 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   const agentKey = value("PUBLISHER_AGENT_KEY") || null;
   if (agentKey && !/^[\w-]{32,}$/.test(agentKey)) problems.push("PUBLISHER_AGENT_KEY: use 32 letters and digits or more, such as from 'openssl rand -hex 32'.");
 
+  const targets = [...new Set(value("PUBLISHER_TARGETS").split(",").map((t) => t.trim()).filter(Boolean))];
+  if (targets.some((t) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t))) problems.push("PUBLISHER_TARGETS: list what pieces can be for in lowercase letters, digits and hyphens, such as 'catalogue,puzzle'.");
+
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets };
 }

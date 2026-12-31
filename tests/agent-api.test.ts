@@ -17,8 +17,8 @@ const servers: http.Server[] = [];
 let db: DB;
 let port: number;
 
-async function start(agentKey: string | null) {
-  const server = createServer(db, { site: "essay", agentKey }, refuse).listen(0, "127.0.0.1");
+async function start(agentKey: string | null, targets = ["catalogue", "puzzle"]) {
+  const server = createServer(db, { site: "essay", agentKey, targets }, refuse).listen(0, "127.0.0.1");
   servers.push(server);
   await once(server, "listening");
   return (server.address() as AddressInfo).port;
@@ -105,6 +105,32 @@ describe("saving", () => {
     expect(listVersions(db, "tides")).toHaveLength(2);
   });
 
+  it("saves what a piece is for and its citation settings, but never the credit", async () => {
+    const details = { for: { kind: "catalogue", id: "tides" }, stage: "draft", csl: "chicago-author-date", bibtex_content: "@book{a, title={A}}" };
+    const first = await save("tides", { base_version: null, source: "one", ...details });
+    expect(first.status).toBe(201);
+    expect((await call("GET", "pieces/tides")).body).toMatchObject({ source: "one", ...details, credit: null });
+    // Settings alone make a version, and what isn't sent stays.
+    const second = await save("tides", { base_version: first.body.version, csl: null });
+    expect(second.status).toBe(201);
+    expect((await call("GET", "pieces/tides")).body).toMatchObject({ source: "one", ...details, csl: null });
+    expect((await save("tides", { base_version: first.body.version, source: "x" })).body.current).toMatchObject({ source: "one", ...details, csl: null });
+
+    const credit = { contributors: ["Ana"] };
+    expect((await save("tides", { base_version: second.body.version, credit })).status).toBe(400);
+    expect((await save("winds", { base_version: null, source: "x", for: details.for })).body.error).toContain("'tides' is already the piece for the catalogue 'tides'");
+    expect((await save("winds", { base_version: null, source: "x", for: { kind: "lesson", id: "a" } })).body.error).toContain("catalogue or a puzzle");
+    expect(listVersions(db, "tides")).toHaveLength(2);
+    expect(currentVersion(db, "winds")).toBeNull();
+  });
+
+  it("takes no target on a site whose pieces are for nothing", async () => {
+    const blog = await start(KEY, []);
+    const body = { saved_by: "claude.ai", base_version: null, source: "x" };
+    expect((await call("POST", "pieces/tides", { ...body, for: { kind: "catalogue", id: "tides" } }, {}, blog)).body.error).toContain("leave out 'for'");
+    expect((await call("POST", "pieces/tides", body, {}, blog)).status).toBe(201);
+  });
+
   it("refuses what can't be a save", async () => {
     const good = { base_version: null, source: "x" };
     expect((await save("Not A Name", good)).status).toBe(400);
@@ -151,6 +177,17 @@ describe("reading", () => {
     expect(await names("limit=1&offset=1")).toEqual(["clouds"]);
     expect((await call("GET", "pieces?limit=0")).status).toBe(400);
     expect((await call("GET", "pieces?qurey=x")).status).toBe(400);
+  });
+
+  it("finds the piece for a target", async () => {
+    await save("why-tides-turn", { base_version: null, source: "x", for: { kind: "catalogue", id: "tides" } });
+    await save("tides", { base_version: null, source: "x", for: { kind: "puzzle", id: "tides" } });
+    await save("winds", { base_version: null, source: "x" });
+    const pieces = async (query: string) => (await call("GET", `pieces?${query}`)).body.pieces.map((p: any) => [p.name, p.for]);
+    expect(await pieces("for=catalogue:tides")).toEqual([["why-tides-turn", { kind: "catalogue", id: "tides" }]]);
+    expect(await pieces("for=catalogue:winds")).toEqual([]);
+    expect(await pieces("query=winds")).toEqual([["winds", null]]);
+    for (const bad of ["tides", ":tides", "catalogue:", "a:b:c"]) expect((await call("GET", `pieces?for=${bad}`)).status, bad).toBe(400);
   });
 
   it("finds a title after long front matter", async () => {

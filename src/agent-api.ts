@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type http from "node:http";
 import { z } from "zod";
 import type { DB } from "./db.js";
+import type { Settings } from "./settings.js";
 import { currentVersion, getVersion, listPieces, listVersions, SaveError, savePiece } from "./pieces.js";
 
 /**
@@ -19,12 +20,29 @@ export interface Answer {
 }
 const refusal = (status: number, error: string): Answer => ({ status, body: { error } });
 
-const LIST = z.strictObject({ query: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(200).optional(), offset: z.coerce.number().int().min(0).optional() });
+const FOR = z.strictObject({ kind: z.string().max(100), id: z.string().max(200) });
+const LIST = z.strictObject({
+  query: z.string().max(200).optional(),
+  /** `catalogue:tides` */
+  for: z
+    .string()
+    .max(301)
+    .regex(/^[^:]+:[^:]+$/, "write it as <kind>:<id>")
+    .transform((text) => ({ kind: text.split(":")[0], id: text.split(":")[1] }))
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
 const READ = z.strictObject({ version: z.string().optional() });
 const SAVE = z.strictObject({
   base_version: z.string().nullable(),
   source: z.string().optional(),
   changes: z.array(z.strictObject({ old_text: z.string(), new_text: z.string() })).max(500).optional(),
+  // Not `credit`: an agent doesn't say who is credited.
+  for: FOR.nullable().optional(),
+  stage: z.enum(["final", "draft"]).nullable().optional(),
+  csl: z.string().nullable().optional(),
+  bibtex_content: z.string().nullable().optional(),
   /** Which agent, as iasp-mcp knows it from the connection. */
   saved_by: z.string().trim().min(1).max(200),
 });
@@ -66,7 +84,7 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 
 const SAVE_STATUS = { saved: 201, unchanged: 200, stale: 409, "bad-changes": 422 } as const;
 
-export async function answerAgent(db: DB, site: string, key: string | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
+export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick<Settings, "site" | "agentKey" | "targets">, req: http.IncomingMessage, url: URL): Promise<Answer> {
   // One answer for every reason, so that it helps nobody who is guessing.
   if (!key || fromOutside(req) || !hasKey(req, key)) return refusal(401, "This address is for iasp-mcp, with this site's key.");
   const address = /^pieces(?:\/([^/]+)(\/versions)?)?$/.exec(url.pathname.slice(AGENT_API.length));
@@ -90,7 +108,7 @@ export async function answerAgent(db: DB, site: string, key: string | null, req:
     }
     if (req.method === "POST" && name && !versionsOnly) {
       const { saved_by, ...request } = parsed(SAVE, await readJson(req));
-      const result = savePiece(db, name, request, { name: saved_by, kind: "agent" });
+      const result = savePiece(db, name, request, { name: saved_by, kind: "agent" }, targets);
       return { status: SAVE_STATUS[result.result], body: { site, name, ...result } };
     }
     return refusal(405, "Use GET to read, or POST to save a piece.");
