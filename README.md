@@ -39,7 +39,7 @@ The pages need a sign-in through Cloudflare Access. [`src/sign-in.ts`](src/sign-
 
 ## Pages
 
-People read pieces at the site's public address:
+People read and write pieces at the site's public address:
 
 | Page | What it shows |
 |---|---|
@@ -47,9 +47,13 @@ People read pieces at the site's public address:
 | `/pieces/<name>` | The source with line numbers, the details, and every version |
 | `/pieces/<name>/preview` | What iasp-mcp's checks found, and the piece as a page |
 | `/pieces/<name>/changes` | What differs from the version before it, or from any earlier one |
+| `/new`, `/pieces/<name>/edit` | A form to start or change a piece, its target and its citation settings. It can check and preview the text without saving |
 
-Each takes `?version=` for an earlier version. Editing and approving aren't built yet.
+The three for reading a piece take `?version=` for an earlier version. Approving isn't built yet, nor is changing the credit.
 
+- **A failed save keeps the text.** If someone else saved first, nothing is stored: the form comes back with the person's text, and shows what saving it would change in the new version.
+- **Line endings stay as they were.** Browsers change them all, so the app puts them back. Only a source that mixes both kinds comes out with one.
+- **Only this site's own form can save.** The browser says which site a request came from (`Sec-Fetch-Site`), and any other is refused.
 - **iasp-mcp does the checking, rendering and comparing**, through its [endpoints for editors](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-api.md). `IASP_MCP_URL` is its address. Without an answer from it, the pages still show the sources.
 - **The preview is incomplete.** Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.
 - **A source is never trusted.** The pages show it as text. The preview is in a sandboxed frame that runs no scripts and loads nothing.

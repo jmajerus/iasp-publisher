@@ -93,7 +93,7 @@ describe("a piece", () => {
 
   it("isn't found when there is no such piece, version or page", async () => {
     save("tides", { base_version: null, source: "x" });
-    for (const path of ["/pieces/none", "/pieces/tides?version=9-x", "/pieces/tides/changes?from=9-x", "/pieces/tides/edit", "/pieces/", "/pieces/Tides"]) {
+    for (const path of ["/pieces/none", "/pieces/tides?version=9-x", "/pieces/tides/changes?from=9-x", "/pieces/none/edit", "/pieces/tides/approve", "/pieces/", "/pieces/Tides"]) {
       const { status, type } = await get(path);
       expect([status, type], path).toEqual([404, "text/html; charset=utf-8"]);
     }

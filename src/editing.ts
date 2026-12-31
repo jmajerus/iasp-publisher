@@ -1,0 +1,137 @@
+import type http from "node:http";
+import { BadRequest, readBody } from "./body.js";
+import type { DB } from "./db.js";
+import { type Html, html } from "./html.js";
+import type { Iasp } from "./iasp.js";
+import { address, detailChanges, NOT_FOUND, type Page, page, problem, sourceChanges, previewOf, textarea } from "./pages.js";
+import { currentVersion, type Details, type FullVersion, getVersion, PIECE_NAME, type SaveRequest, SaveError, savePiece } from "./pieces.js";
+import type { Settings } from "./settings.js";
+import { titleOf } from "./title.js";
+
+/**
+ * The form in which a person starts or changes a piece. Whatever goes wrong with a save, the answer has the form again
+ * with their text in it.
+ */
+
+/** A form sends every character as up to nine. This holds the longest source and BibTeX. */
+const MAX_FORM = 8 * 1024 * 1024;
+
+const FIELDS = ["name", "base_version", "source", "for_kind", "for_id", "stage", "csl", "bibtex_content"] as const;
+type Fields = Record<(typeof FIELDS)[number], string>;
+
+const fieldsOf = (piece: string, v: FullVersion | null): Fields => ({
+  name: piece,
+  base_version: v?.version ?? "",
+  source: v?.source ?? "",
+  for_kind: v?.for?.kind ?? "",
+  for_id: v?.for?.id ?? "",
+  stage: v?.stage ?? "",
+  csl: v?.csl ?? "",
+  bibtex_content: v?.bibtex_content ?? "",
+});
+
+const plain = (text: string) => text.replace(/\r\n?/g, "\n");
+/**
+ * A browser sends every line break as CR LF, whatever the text had. This puts back those of the text it started from,
+ * or else every line would count as changed. Where they were mixed, an edited text gets the plain kind.
+ */
+export function withLineBreaksOf(before: string, sent: string): string {
+  const text = plain(sent);
+  if (text === plain(before)) return before;
+  return /\r\n/.test(before) && !/\r(?!\n)|(?<!\r)\n/.test(before) ? text.replaceAll("\n", "\r\n") : text;
+}
+
+/** What the form asks to save, next to the version it started from. A detail that is as it was isn't sent. */
+function requestOf(f: Fields, base: FullVersion | null): SaveRequest & { source: string } {
+  const kind = f.for_kind.trim();
+  const id = f.for_id.trim();
+  if (!kind !== !id) throw new SaveError("Give both what kind of thing the piece is for and its id, or neither.");
+  const asked: Omit<Details, "credit"> = {
+    for: kind ? { kind, id } : null,
+    stage: (f.stage || null) as Details["stage"],
+    csl: f.csl.trim() || null,
+    bibtex_content: f.bibtex_content.trim() ? withLineBreaksOf(base?.bibtex_content ?? "", f.bibtex_content) : null,
+  };
+  const was = (key: keyof typeof asked) => JSON.stringify(base?.[key] ?? null);
+  const changed = Object.fromEntries(Object.entries(asked).filter(([key, value]) => JSON.stringify(value) !== was(key as keyof typeof asked)));
+  return { base_version: base?.version ?? null, source: withLineBreaksOf(base?.source ?? "", f.source), ...changed };
+}
+
+interface FormOptions {
+  /** Null for a new piece. */
+  piece: string | null;
+  targets: readonly string[];
+  save?: string;
+}
+
+const choice = (name: string, label: string, value: string, options: [string, string][]) =>
+  html`<label>${label} <select name="${name}">${options.map(([v, text]) => (v === value ? html`<option value="${v}" selected>${text}</option>` : html`<option value="${v}">${text}</option>`))}</select></label>`;
+
+function form(f: Fields, { piece, targets, save = "Save" }: FormOptions): Html {
+  const kinds = [...new Set([...targets, f.for_kind])].filter(Boolean);
+  return html`<form method="post" class="edit">
+<input type="hidden" name="base_version" value="${f.base_version}">
+${!piece && html`<p><label>Name, as in a web address: <input name="name" value="${f.name}" required maxlength="100" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="why-tides-turn"></label> <span class="quiet">It can't be changed later.</span></p>`}
+${textarea('name="source" class="long" spellcheck="true"', "Source, in IASP Markdown", f.source)}
+<details${(f.for_kind || f.stage || f.csl || f.bibtex_content || (!piece && kinds.length)) && html` open`}><summary>${kinds.length > 0 && "What it is for, and "}citation settings</summary>
+${kinds.length > 0 && html`<p>${choice("for_kind", "For", f.for_kind, [["", "nothing"], ...kinds.map((k): [string, string] => [k, k])])} <label>with the id <input name="for_id" value="${f.for_id}" maxlength="200"></label></p>`}
+<p><label>Citation style <input name="csl" value="${f.csl}" maxlength="100" placeholder="the site's own"></label> ${choice("stage", "Passages shown", f.stage, [["", "as usual"], ["final", "those of the final text"], ["draft", "those of a draft"]])}</p>
+<p>BibTeX for works the library doesn't hold:</p>
+${textarea('name="bibtex_content" class="short"', "BibTeX for works the library doesn't hold", f.bibtex_content)}
+</details>
+<p><button name="do" value="save">${save}</button> <button name="do" value="preview">Check and preview, without saving</button>${piece && html` <a href="${address(piece)}">Leave without saving</a>`}</p>
+</form>`;
+}
+
+/** `/new` and `/pieces/<name>/edit`; null for any other address. */
+export async function editingPage(db: DB, { site, targets }: Pick<Settings, "site" | "targets">, person: string, iasp: Iasp, req: http.IncomingMessage, url: URL): Promise<Page | null> {
+  const piece = /^\/pieces\/([^/]+)\/edit$/.exec(url.pathname)?.[1] ?? null;
+  if (!piece && url.pathname !== "/new") return null;
+  const current = piece && PIECE_NAME.test(piece) ? currentVersion(db, piece) : null;
+  if (piece && !current) return { status: 404, body: page(site, person, NOT_FOUND.title, NOT_FOUND.body) };
+
+  const answer = (status: number, f: Fields, more: { above?: Html; below?: Html; save?: string } = {}): Page => {
+    const title = piece ? `Edit ${titleOf(f.source) ?? piece}` : "New piece";
+    const body = html`<h1>${title}</h1>
+${current && html`<p class="quiet">${piece} · from version ${getVersion(db, piece!, f.base_version)?.number ?? "?"}</p>`}
+${more.above}
+${form(f, { piece, targets, save: more.save })}
+${more.below}`;
+    // Kept by the browser, so that going back to the form after a failed save brings the person's text back.
+    return { status, body: page(site, person, title, body, true), cache: "private, no-cache" };
+  };
+  if (req.method !== "POST") return answer(200, fieldsOf(piece ?? "", current));
+
+  // Another site's page can make a signed-in browser post here. A browser says where a request came from, and a page
+  // can't change what it says.
+  if (req.headers["sec-fetch-site"] !== "same-origin") throw new BadRequest("Save from this site's own form, in an up-to-date browser.", 403);
+  const sent = new URLSearchParams(await readBody(req, "application/x-www-form-urlencoded", MAX_FORM));
+  const f = Object.fromEntries(FIELDS.map((k) => [k, plain(sent.get(k) ?? "")])) as Fields;
+  const name = piece ?? f.name.trim();
+  const base = piece ? getVersion(db, piece, f.base_version) : null;
+  try {
+    const request = requestOf(f, base);
+    if (sent.get("do") === "preview") return answer(200, f, { below: await previewOf(iasp, request.source, f.stage || null) });
+    if (!request.source.trim()) throw new SaveError("There is no text to save.");
+    // A version that isn't there is passed on as it is, to be refused.
+    const result = savePiece(db, name, { ...request, base_version: piece ? f.base_version : null }, { name: person, kind: "person" }, targets);
+    if (result.result === "saved") return { status: 303, body: "", location: address(name) };
+    if (result.result === "unchanged") return answer(200, f, { above: html`<p role="status">Nothing has changed, so there is no new version.</p>` });
+    if (result.result === "bad-changes") throw new Error("A form sends no list of changes.");
+    if (!piece) return answer(409, f, { above: problem(`There is a piece named '${name}' already. Nothing was saved. Give this one another name.`) });
+    // Someone saved since. What they did shows as undone here, for the person to work back in.
+    const now = currentVersion(db, piece)!;
+    const mine = requestOf(f, now);
+    return answer(409, { ...f, base_version: now.version }, {
+      above: html`${problem(`Your text isn't saved: ${now.saved_by} saved version ${now.number} after you started. Your text is still in the form.`)}
+<p>Below the form is what saving yours would change in version ${now.number}. Put back into your text and settings what should stay from theirs, then save.</p>`,
+      save: `Save mine after version ${now.number}`,
+      below: html`<h2>From version ${now.number} to your text</h2>
+${detailChanges(now, { ...now, ...mine })}
+${await sourceChanges(iasp, { label: `Version ${now.number}`, source: now.source }, { label: "Your text", source: mine.source }, f.stage || null)}`,
+    });
+  } catch (error) {
+    if (!(error instanceof SaveError)) throw error;
+    return answer(400, f, { above: problem(`Nothing was saved. ${error.message}`) });
+  }
+}

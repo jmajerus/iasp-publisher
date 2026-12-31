@@ -2,6 +2,8 @@ import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { AGENT_API, answerAgent } from "./agent-api.js";
 import { type DB, schemaVersion } from "./db.js";
+import { BadRequest } from "./body.js";
+import { editingPage } from "./editing.js";
 import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
 import { readingPage } from "./pages.js";
 import type { Settings } from "./settings.js";
@@ -73,6 +75,10 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     // Everything below needs a sign-in, and whether an address exists isn't said without one.
     const caller = await signIn(req);
     if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
+    if (reading || req.method === "POST") {
+      const form = await editingPage(db, settings, caller.name, iasp, req, url);
+      if (form) return send(req, res, form.status, "html", form.body, { ...(form.location && { location: form.location }), ...(form.cache && { "cache-control": form.cache }) });
+    }
     if (!reading) return wrongMethod();
     if (path === ELEMENT_PATH) {
       const got = await iasp.element();
@@ -84,9 +90,10 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
 
   return http.createServer({ requestTimeout: 30_000 }, (req, res) => {
     answer(req, res).catch((error: unknown) => {
-      if (!(error instanceof SignInError)) console.error(error);
+      const refused = error instanceof SignInError || error instanceof BadRequest;
+      if (!refused) console.error(error);
       if (res.headersSent) return void res.destroy();
-      if (error instanceof SignInError) sendJson(req, res, error.status, { error: error.message });
+      if (refused) sendJson(req, res, error.status, { error: error.message });
       else sendJson(req, res, 500, { error: "The server failed to answer." });
     });
   });
