@@ -69,6 +69,15 @@ describe("backUp", () => {
     writeFileSync(path, bytes);
     await expect(backUp(path, backups, { today })).rejects.toThrow();
     expect(readFileSync(file).equals(good)).toBe(true);
+    expect(readdirSync(backups)).toEqual(["nightly-2027-01-02.db"]);
+  });
+
+  it("clears away what a backup that was cut off left", async () => {
+    openDb(path).close();
+    await backUp(path, backups, { today: new Date("2027-01-02T00:00:00Z") });
+    for (const left of ["nightly-2027-01-01.db.partial", "before-x.db.partial-journal"]) writeFileSync(join(backups, left), "half");
+    await backUp(path, backups, { today: new Date("2027-01-03T00:00:00Z") });
+    expect(readdirSync(backups).sort()).toEqual(["nightly-2027-01-02.db", "nightly-2027-01-03.db"]);
   });
 
   it("doesn't make a database where there is none", async () => {

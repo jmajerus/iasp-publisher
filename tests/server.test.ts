@@ -9,7 +9,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyGetKey, Si
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type DB, openDb } from "../src/db.js";
 import { createServer } from "../src/server.js";
-import { readSettings } from "../src/settings.js";
+import { readContainerSettings, readSettings } from "../src/settings.js";
 import { accessSignIn, callerOf } from "../src/sign-in.js";
 
 const TEAM = "https://team.example";
@@ -176,6 +176,14 @@ describe("settings", () => {
     });
     const { people: read } = readSettings({ ...ENV, PUBLISHER_PEOPLE: "Ana Example <Ana@example.org>, Ben <ben@example.org>," });
     expect([...read]).toEqual([["ana@example.org", "Ana Example"], ["ben@example.org", "Ben"]]);
+  });
+
+  it("name one database file in a container, in the folder that the service may write to", () => {
+    const inContainer = (path: string) => () => readContainerSettings({ ...ENV, PUBLISHER_DB: path }).database;
+    expect(inContainer("/var/lib/iasp-publisher/publisher.db")()).toBe("/var/lib/iasp-publisher/publisher.db");
+    for (const path of ["data/essays.db", "publisher.db", "/tmp/x.db", "/var/lib/iasp-publisher/../x.db", "/var/lib/iasp-publisher/$(id).db", "/var/lib/iasp-publisher/a\nb.db"]) {
+      expect(inContainer(path), path).toThrow("PUBLISHER_DB");
+    }
   });
 
   it("are all reported when they are missing or wrong", () => {

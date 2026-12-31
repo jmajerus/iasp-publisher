@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { backUp, checkIntegrity } from "./backup.js";
 import { openDb, openExisting, schemaVersion } from "./db.js";
 import { createServer } from "./server.js";
-import { readSettings, type Settings, SettingsError } from "./settings.js";
+import { readContainerSettings, readSettings, type Settings, SettingsError } from "./settings.js";
 import { accessSignIn } from "./sign-in.js";
 
 const USAGE = `Usage: iasp-publisher <command>, with an instance's settings in the environment
@@ -10,6 +10,7 @@ const USAGE = `Usage: iasp-publisher <command>, with an instance's settings in t
   serve                                     start the server
   migrate                                   check the database and bring it up to this release's schema, making it if
                                             there is none
+  settings                                  check a container's settings, and print its database, port and name
   schema                                    print the database's schema number
   backup <folder> [--name before-…] [--keep 14]
                                             copy the database, as the day's backup or under a name`;
@@ -37,7 +38,10 @@ function serve(settings: Settings): void {
 async function main([command, ...args]: string[]): Promise<void> {
   const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   if (command === "serve") serve(readSettings(process.env));
-  else if (command === "migrate" || command === "schema") {
+  else if (command === "settings") {
+    const { database, port, site } = readContainerSettings(process.env);
+    console.log([database, port, site].join("\n"));
+  } else if (command === "migrate" || command === "schema") {
     const { database } = readSettings(process.env);
     if (command === "migrate" && existsSync(database)) {
       const found = openExisting(database);

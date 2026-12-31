@@ -4,24 +4,31 @@
 # which puts a backup in place of the database, and keeps the one it replaces beside it.
 set -euo pipefail
 if [ "$(id -u)" -ne 0 ]; then exec sudo "$0" "$@"; fi
-set -a; . /etc/iasp-publisher/env; set +a
+if [ "${1:-}" = restore ]; then
+  backup=$(realpath -e "${2:?Give the backup file}")
+  # Held until this script ends. A deploy takes the same lock.
+  exec 9>/run/iasp-publisher.lock
+  flock -n 9 || { echo "Another deploy or restore is running on this container." >&2; exit 1; }
+fi
 cd /opt/iasp-publisher/current
+cli() { runuser -u publisher -- node --env-file=/etc/iasp-publisher/env dist/main.js "$@"; }
 
-if [ "${1:-}" != restore ]; then exec runuser -u publisher -- node dist/main.js "$@"; fi
+if [ "${1:-}" != restore ]; then cli "$@"; exit; fi
 
-backup=$(realpath -e "${2:?Give the backup file}")
-ready="$PUBLISHER_DB.restoring"
+values=$(cli settings)
+{ read -r database; read -r port; } <<< "$values"
+ready="$database.restoring"
 trap 'rm -f "$ready" "$ready-wal" "$ready-shm"' EXIT
 install -o publisher -g publisher -m 0640 "$backup" "$ready"
-# Checked, and brought to this release's schema, before the app is touched.
-PUBLISHER_DB=$ready runuser -u publisher -- node dist/main.js migrate >/dev/null
-aside="$PUBLISHER_DB.replaced-$(date -u +%Y%m%d-%H%M%S)"
-systemctl stop iasp-publisher.service
-for end in "" -wal -shm; do [ ! -e "$PUBLISHER_DB$end" ] || mv "$PUBLISHER_DB$end" "$aside$end"; done
-mv "$ready" "$PUBLISHER_DB"
+# Checked, and brought to this release's schema, before the app is touched. The environment wins over the settings file.
+PUBLISHER_DB=$ready cli migrate >/dev/null
+aside="$database.replaced-$(date -u +%Y%m%d-%H%M%S)"
+systemctl stop iasp-publisher.service iasp-publisher-backup.service
+for end in "" -wal -shm; do [ ! -e "$database$end" ] || mv "$database$end" "$aside$end"; done
+mv "$ready" "$database"
 systemctl start iasp-publisher.service
 for _ in $(seq 1 20); do
-  if curl -sf -m 5 "http://127.0.0.1:$PUBLISHER_PORT/health"; then
+  if curl -sf -m 5 "http://127.0.0.1:$port/health"; then
     echo
     echo "Restored $backup. The database it replaced is $aside."
     exit 0

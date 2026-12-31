@@ -13,6 +13,16 @@ export interface Settings {
 
 export class SettingsError extends Error {}
 
+/** Where a container keeps its database, and the only folder the service may write to. */
+const CONTAINER_DATABASE = /^\/var\/lib\/iasp-publisher\/[\w-]+\.db$/;
+
+/** The settings of an instance in a container, where every step of a deploy has to mean the same database. */
+export function readContainerSettings(env: NodeJS.ProcessEnv): Settings {
+  const settings = readSettings(env);
+  if (!CONTAINER_DATABASE.test(settings.database)) throw new SettingsError("PUBLISHER_DB: in a container, use /var/lib/iasp-publisher/publisher.db.");
+  return settings;
+}
+
 /** Every problem is reported at once, so that a new instance isn't set up one failed start at a time. */
 export function readSettings(env: NodeJS.ProcessEnv): Settings {
   const problems: string[] = [];

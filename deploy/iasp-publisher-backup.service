@@ -5,9 +5,8 @@ Description=iasp-publisher: back up the database
 Type=oneshot
 User=publisher
 Group=publisher
-EnvironmentFile=/etc/iasp-publisher/env
 WorkingDirectory=/opt/iasp-publisher/current
-ExecStart=/usr/bin/node dist/main.js backup /var/lib/iasp-publisher/backups
+ExecStart=/usr/bin/node --env-file=/etc/iasp-publisher/env dist/main.js backup /var/lib/iasp-publisher/backups
 UMask=0027
 NoNewPrivileges=yes
 ProtectSystem=strict

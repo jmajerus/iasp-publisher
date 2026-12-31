@@ -5,7 +5,7 @@ Each instance has its own Debian container, set up and deployed from a checkout 
 | Instance | Container | For |
 |---|---|---|
 | `essay` | `iasp-essay.localdomain` | Essays |
-| `blog` | `iasp-blog.localdomain` | Blog posts. Not set up yet |
+| `blog` | `iasp-blog.localdomain` | Blog posts |
 
 The commands below need SSH to `authoring` on the container with a key, and passwordless `sudo` there.
 
@@ -25,6 +25,8 @@ The commands below need SSH to `authoring` on the container with a key, and pass
 2. checks the database and brings it up to the new schema
 3. starts the new release on a port that only the container reaches, and waits for `/health` to name that release
 4. switches over, and checks `/health` again
+
+Only one deploy or restore runs at a time on a container; a second is refused.
 
 If any step fails, the previous release starts again. If the schema had changed, the backup is put back, and the failed release's database is kept as `publisher.db.failed-<release>`. Three releases are kept.
 

@@ -38,8 +38,8 @@ async function sendSettings(instance, host) {
   if (!existsSync(file)) throw new Error(`There is no .env.${instance}. Copy .env.example to it and fill it in.`);
   const text = readFileSync(file, "utf8");
   run("npm", ["run", "build"]);
-  const { readSettings } = await import(join(root, "dist", "settings.js"));
-  readSettings(parseEnv(text)); // throws on anything the server would refuse
+  const { readContainerSettings } = await import(join(root, "dist", "settings.js"));
+  readContainerSettings(parseEnv(text)); // throws on anything the server would refuse
   asRoot(
     host,
     `set -euo pipefail

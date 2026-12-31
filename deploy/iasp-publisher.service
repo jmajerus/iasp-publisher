@@ -6,9 +6,9 @@ Wants=network-online.target
 [Service]
 User=publisher
 Group=publisher
-EnvironmentFile=/etc/iasp-publisher/env
 WorkingDirectory=/opt/iasp-publisher/current
-ExecStart=/usr/bin/node dist/main.js serve
+# The app reads the settings itself, here and in every command, so that they mean the same everywhere.
+ExecStart=/usr/bin/node --env-file=/etc/iasp-publisher/env dist/main.js serve
 Restart=on-failure
 RestartSec=5
 UMask=0027

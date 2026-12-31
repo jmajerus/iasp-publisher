@@ -17,22 +17,29 @@ export async function backUp(path: string, folder: string, { name, keep = 14, to
   mkdirSync(folder, { recursive: true });
   const target = join(folder, file);
   const partial = `${target}.partial`;
-  rmSync(partial, { force: true });
-
-  const db = openExisting(path);
+  // Any left by a backup that was cut off would add up: each is a whole database.
+  const clear = () => {
+    for (const f of readdirSync(folder)) if (/^(?:nightly|before)-.*\.db\.partial(?:-wal|-shm|-journal)?$/.test(f)) rmSync(join(folder, f), { force: true });
+  };
+  clear();
   try {
-    await db.backup(partial);
+    const db = openExisting(path);
+    try {
+      await db.backup(partial);
+    } finally {
+      db.close();
+    }
+    const copy = new Database(partial, { fileMustExist: true });
+    try {
+      copy.pragma("journal_mode = DELETE"); // so that the backup is this one file
+      checkIntegrity(copy);
+    } finally {
+      copy.close();
+    }
+    renameSync(partial, target);
   } finally {
-    db.close();
+    clear();
   }
-  const copy = new Database(partial, { fileMustExist: true });
-  try {
-    copy.pragma("journal_mode = DELETE"); // so that the backup is this one file
-    checkIntegrity(copy);
-  } finally {
-    copy.close();
-  }
-  renameSync(partial, target);
 
   for (const kind of [NIGHTLY, BEFORE_DEPLOY]) {
     for (const old of readdirSync(folder).filter((f) => kind.test(f)).sort().slice(0, -keep)) rmSync(join(folder, old));

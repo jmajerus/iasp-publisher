@@ -13,12 +13,15 @@ state=/var/lib/iasp-publisher
 settings=/etc/iasp-publisher/env
 release=$base/releases/$id
 trial_port=18000
+trap 'rm -f "$archive"' EXIT
 
 [ -f "$settings" ] || { echo "This instance has no settings yet: run the deploy with --settings first." >&2; exit 1; }
-set -a; . "$settings"; set +a
+# Held until this script ends, roll-back included. A restore takes the same lock.
+exec 9>/run/iasp-publisher.lock
+flock -n 9 || { echo "Another deploy or restore is running on this container." >&2; exit 1; }
 
-# The CLI of the release in $1, as the app's own user.
-cli() { local from=$1; shift; (cd "$from" && runuser -u publisher -- node dist/main.js "$@"); }
+# The CLI of the release in $1, as the app's own user. The settings are never read by this shell, which is root's.
+cli() { local from=$1; shift; (cd "$from" && runuser -u publisher -- node --env-file="$settings" dist/main.js "$@"); }
 
 # Waits for /health on port $1 to name release $2, for as long as process $3 runs when one is given.
 healthy() {
@@ -39,38 +42,51 @@ install_units() {
   systemctl daemon-reload
 }
 
+trap 'rm -rf "$archive" "$release"' EXIT
 mkdir "$release"
 tar xzf "$archive" -C "$release"
 rm -f "$archive"
 (cd "$release" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
 chown -R root:publisher "$release"
+values=$(cli "$release" settings)
+{ read -r database; read -r port; read -r site; } <<< "$values"
 
 previous=$(readlink "$base/current" || true)
 backup=""
 schema=""
 trial=""
 
+# Ends the trial, and returns only when it has let go of the database.
+stop_trial() {
+  [ -n "$trial" ] || return 0
+  kill "$trial" 2>/dev/null || true
+  for _ in $(seq 1 50); do kill -0 "$trial" 2>/dev/null || break; sleep 0.2; done
+  kill -KILL "$trial" 2>/dev/null || true
+  wait "$trial" || true
+  trial=""
+}
+
 roll_back() {
   local status=$?
   trap - EXIT
   set +e
   echo "The deploy failed." >&2
-  [ -z "$trial" ] || kill "$trial" 2>/dev/null
+  stop_trial
   systemctl stop iasp-publisher.service 2>/dev/null
   journalctl -u iasp-publisher.service -n 20 --no-pager 2>/dev/null
   if [ -n "$backup" ] && [ "$(cli "$release" schema 2>/dev/null)" != "$schema" ]; then
-    for end in "" -wal -shm; do [ ! -e "$PUBLISHER_DB$end" ] || mv "$PUBLISHER_DB$end" "$PUBLISHER_DB.failed-$id$end"; done
-    if ! install -o publisher -g publisher -m 0640 "$backup" "$PUBLISHER_DB"; then
+    for end in "" -wal -shm; do [ ! -e "$database$end" ] || mv "$database$end" "$database.failed-$id$end"; done
+    if ! install -o publisher -g publisher -m 0640 "$backup" "$database"; then
       echo "The backup $backup could not be put back, so the app is left stopped." >&2
       exit "$status"
     fi
-    echo "The database is back as it was. The failed release's is $PUBLISHER_DB.failed-$id." >&2
+    echo "The database is back as it was. The failed release's is $database.failed-$id." >&2
   fi
   if [ -n "$previous" ]; then
     ln -sfn "$previous" "$base/current"
     install_units "$previous"
     systemctl start iasp-publisher.service
-    if healthy "$PUBLISHER_PORT" "$(basename "$previous")"; then echo "Release $(basename "$previous") is running again." >&2
+    if healthy "$port" "$(basename "$previous")"; then echo "Release $(basename "$previous") is running again." >&2
     else echo "Release $(basename "$previous") did not come back: see journalctl -u iasp-publisher." >&2; fi
   fi
   rm -rf "$release"
@@ -78,8 +94,8 @@ roll_back() {
 }
 trap roll_back EXIT
 
-systemctl stop iasp-publisher.service 2>/dev/null || true
-if [ -e "$PUBLISHER_DB" ]; then
+systemctl stop iasp-publisher.service iasp-publisher-backup.service 2>/dev/null || true
+if [ -e "$database" ]; then
   schema=$(cli "$release" schema)
   backup=$(cli "$release" backup "$state/backups" --name "before-$id")
   echo "Backed up to $backup."
@@ -87,20 +103,18 @@ fi
 migrated=$(cli "$release" migrate) # on a line of its own: inside echo, a failure would be ignored
 echo "The database has schema $migrated."
 
-(cd "$release" && PUBLISHER_HOST=127.0.0.1 PUBLISHER_PORT=$trial_port exec setpriv --reuid=publisher --regid=publisher --init-groups node dist/main.js serve) &
+(cd "$release" && PUBLISHER_HOST=127.0.0.1 PUBLISHER_PORT=$trial_port exec setpriv --reuid=publisher --regid=publisher --init-groups node --env-file="$settings" dist/main.js serve) &
 trial=$!
 healthy "$trial_port" "$id" "$trial"
-kill "$trial"
-wait "$trial"
-trial=""
+stop_trial
 
 ln -sfn "$release" "$base/current"
 install_units "$release"
 systemctl enable --quiet iasp-publisher.service iasp-publisher-backup.timer
 systemctl start iasp-publisher.service iasp-publisher-backup.timer
-healthy "$PUBLISHER_PORT" "$id"
+healthy "$port" "$id"
 trap - EXIT
 
-echo "$PUBLISHER_SITE is running release $id."
+echo "$site is running release $id."
 # Keep this release and the two before it.
 ls -1d "$base"/releases/* | sort | head -n -3 | xargs -r rm -rf
