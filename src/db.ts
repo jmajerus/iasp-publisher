@@ -8,7 +8,7 @@ export type DB = Database.Database;
  * Each entry takes the database from the schema before it to the next. `PRAGMA user_version` counts those applied, so an
  * entry that has been released is never edited: add another.
  */
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE pieces (
     name TEXT PRIMARY KEY,
@@ -37,6 +37,15 @@ const MIGRATIONS: string[] = [
   CREATE TRIGGER versions_are_not_replaced BEFORE INSERT ON versions
     WHEN EXISTS (SELECT 1 FROM versions WHERE piece = NEW.piece AND (number = NEW.number OR version = NEW.version))
     BEGIN SELECT RAISE(ABORT, 'a saved version is never replaced'); END;
+  `,
+  // What else readers see the result of. Each version has all of it, so that approving one approves these too.
+  `
+  ALTER TABLE versions ADD COLUMN for_kind TEXT;
+  ALTER TABLE versions ADD COLUMN for_id TEXT CHECK ((for_id IS NULL) = (for_kind IS NULL));
+  ALTER TABLE versions ADD COLUMN stage TEXT CHECK (stage IN ('final', 'draft'));
+  ALTER TABLE versions ADD COLUMN csl TEXT;
+  ALTER TABLE versions ADD COLUMN bibtex_content TEXT;
+  ALTER TABLE versions ADD COLUMN credit TEXT CHECK (json_valid(credit));
   `,
 ];
 

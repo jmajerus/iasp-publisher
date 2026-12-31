@@ -22,7 +22,8 @@ trap 'rm -rf "$archive" "$packages"' EXIT
 cp "$release/package.json" "$release/package-lock.json" "$packages"
 chown -R publisher:publisher "$packages"
 (cd "$packages" && runuser -u publisher -- env HOME="$packages" npm ci --omit=dev --no-audit --no-fund --loglevel=error)
-mv "$packages/node_modules" "$release"
+# Copied, not moved: a file made there could have a second name outside the release, by which the app's user could reach it.
+cp -R "$packages/node_modules" "$release"
 chown -R root:publisher "$release"
 chmod -R g-w,o-w "$release"
 

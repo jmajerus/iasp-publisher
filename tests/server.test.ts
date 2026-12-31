@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyGetKey, SignJWT } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { type DB, openDb } from "../src/db.js";
+import { type DB, openDb, SCHEMA_VERSION } from "../src/db.js";
 import { createServer } from "../src/server.js";
 import { readSettings } from "../src/settings.js";
 import { accessSignIn, callerOf } from "../src/sign-in.js";
@@ -55,7 +55,7 @@ beforeAll(async () => {
   signing = pair.privateKey;
   keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), alg: "RS256", kid: "one" }] });
   db = openDb(":memory:");
-  server = createServer(db, { site: "essays", agentKey: null }, accessSignIn({ accessTeam: TEAM, people }, keys));
+  server = createServer(db, { site: "essays", agentKey: null, targets: [] }, accessSignIn({ accessTeam: TEAM, people }, keys));
   base = await listen(server);
 });
 afterAll(() => {
@@ -122,7 +122,7 @@ describe("signing in", () => {
 describe("the server", () => {
   it("answers /health without a sign-in", async () => {
     const health = await get("/health");
-    expect([health.status, JSON.parse(health.text)]).toEqual([200, { ok: true, site: "essays", release: null, schema: 1 }]);
+    expect([health.status, JSON.parse(health.text)]).toEqual([200, { ok: true, site: "essays", release: null, schema: SCHEMA_VERSION }]);
     expect((await get("/health", undefined, { method: "HEAD" })).text).toBe("");
     expect((await get("/health", undefined, { method: "POST" })).status).toBe(405);
     expect((await get("/", await token(), { method: "POST" })).status).toBe(405);
@@ -132,7 +132,7 @@ describe("the server", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const closed = openDb(":memory:");
     closed.close();
-    const broken = createServer(closed, { site: "essays", agentKey: null }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
+    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [] }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
     const res = await fetch(`${await listen(broken)}/health`);
     expect([res.status, ((await res.json()) as { ok: boolean }).ok]).toEqual([503, false]);
     broken.close();
@@ -174,7 +174,9 @@ describe("settings", () => {
       accessTeam: TEAM,
       people: expect.any(Map),
       agentKey: null,
+      targets: [],
     });
+    expect(readSettings({ ...ENV, PUBLISHER_TARGETS: "catalogue, puzzle,catalogue" }).targets).toEqual(["catalogue", "puzzle"]);
     const { people: read } = readSettings({ ...ENV, PUBLISHER_PEOPLE: "Ana Example <Ana@example.org>, Ben <ben@example.org>," });
     expect([...read]).toEqual([["ana@example.org", "Ana Example"], ["ben@example.org", "Ben"]]);
   });
@@ -192,5 +194,6 @@ describe("settings", () => {
     for (const team of ["team.example", "http://team.example", "https://team.example/x", "https://u@team.example"]) expect(complaints({ ...ENV, ACCESS_TEAM_DOMAIN: team }), team).toEqual(["ACCESS_TEAM_DOMAIN"]);
     for (const list of ["ana@example.org", "<ana@example.org>", "Ana <ana>", "Ana <a@b.c>, Ben <A@b.c>"]) expect(complaints({ ...ENV, PUBLISHER_PEOPLE: list }), list).toEqual(["PUBLISHER_PEOPLE"]);
     for (const port of ["x", "-1", "70000", "1.5"]) expect(complaints({ ...ENV, PUBLISHER_PORT: port }), port).toEqual(["PUBLISHER_PORT"]);
+    for (const targets of ["Catalogue", "a b", "a:b"]) expect(complaints({ ...ENV, PUBLISHER_TARGETS: targets }), targets).toEqual(["PUBLISHER_TARGETS"]);
   });
 });

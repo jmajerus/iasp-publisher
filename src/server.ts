@@ -62,7 +62,8 @@ const homePage = (site: string, name: string) => `<!DOCTYPE html>
 </html>
 `;
 
-export function createServer(db: DB, { site, agentKey }: Pick<Settings, "site" | "agentKey">, signIn: SignIn): http.Server {
+export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets">, signIn: SignIn): http.Server {
+  const { site } = settings;
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const target = req.url ?? "/";
     if (!URL.canParse(target, "http://localhost")) return sendJson(req, res, 400, { error: "The address can't be read." });
@@ -78,7 +79,7 @@ export function createServer(db: DB, { site, agentKey }: Pick<Settings, "site" |
     }
 
     if (path.startsWith(AGENT_API)) {
-      const { status, body } = await answerAgent(db, site, agentKey, req, url);
+      const { status, body } = await answerAgent(db, settings, req, url);
       return sendJson(req, res, status, body);
     }
 
