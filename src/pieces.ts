@@ -99,6 +99,12 @@ const someone = z.string().regex(/\S/);
 /** Only the shape. provenance-mcp has the rules about what a credit may say. */
 const CREDIT = z.looseObject({ contributors: z.array(z.union([someone, z.looseObject({ name: someone })])).min(1) });
 
+/** Why this can't be a piece's credit, or null when it can. */
+export function creditProblem(credit: unknown): string | null {
+  if (!CREDIT.safeParse(credit).success) return "The credit needs a list of contributors, each with a name.";
+  return JSON.stringify(credit).length > MAX_CREDIT ? "The credit is too long." : null;
+}
+
 /** Throws for a detail that no piece can have, whatever is stored. */
 function checkDetails({ for: target, stage, csl, bibtex_content, credit }: Partial<Details>, saver: Saver, targets: readonly string[]): void {
   if (target) {
@@ -117,8 +123,8 @@ function checkDetails({ for: target, stage, csl, bibtex_content, credit }: Parti
   }
   if (credit !== undefined) {
     if (saver.kind !== "person") throw new SaveError("Only a person can change who is credited.");
-    if (credit && !CREDIT.safeParse(credit).success) throw new SaveError("The credit needs a list of contributors, each with a name.");
-    if (JSON.stringify(credit).length > MAX_CREDIT) throw new SaveError("The credit is too long.");
+    const problem = credit && creditProblem(credit);
+    if (problem) throw new SaveError(problem);
   }
 }
 
@@ -196,8 +202,15 @@ export function listPieces(db: DB, { query = "", for: target, limit = 50, offset
   return { total, pieces };
 }
 
+/** The source that a save would leave, from the version it starts from. */
+export function sourceAfter(current: { source: string } | null, { source, changes }: Pick<SaveRequest, "source" | "changes">): { source: string } | { problems: ChangeProblem[] } {
+  if (source !== undefined) return { source };
+  const before = current?.source ?? "";
+  return changes === undefined ? { source: before } : applyChanges(before, changes);
+}
+
 /** `targets` are the kinds of thing that this site's pieces can be for. */
-export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Saver, targets: readonly string[] = []): SaveResult {
+export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Saver, targets: readonly string[] = [], stamped: Details["credit"] = null): SaveResult {
   const { base_version, source, changes } = request;
   const given = Object.fromEntries((Object.keys(NO_DETAILS) as (keyof Details)[]).flatMap((k) => (request[k] === undefined ? [] : [[k, request[k]]]))) as Partial<Details>;
   if (!PIECE_NAME.test(piece) || piece.length > MAX_NAME) {
@@ -220,19 +233,14 @@ export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Sa
       if (base_version !== (current?.version ?? null)) {
         return { result: "stale", current: current && { version: current.version, source: current.source, ...detailsOf(current) } };
       }
-      let next: string;
-      if (source !== undefined) next = source;
-      else if (changes === undefined) next = current!.source; // a new piece was refused above
-      else {
-        const applied = applyChanges(current?.source ?? "", changes);
-        if ("problems" in applied) return { result: "bad-changes", problems: applied.problems };
-        next = applied.source;
-      }
+      const after = sourceAfter(current, request);
+      if ("problems" in after) return { result: "bad-changes", problems: after.problems };
+      const next = after.source;
       if (next.length > MAX_SOURCE) throw new SaveError(`The source would have ${next.length} characters, and ${MAX_SOURCE} is the most a piece can have.`);
       // Half of a character pair has no UTF-8 form, so it would be stored as something else.
       if (!next.isWellFormed()) throw new SaveError("The source has half of a character pair in it, which can't be stored as it is.");
       const before = current ? detailsOf(current) : NO_DETAILS;
-      const details = { ...before, ...given };
+      const details = { ...before, ...given, ...(stamped && { credit: stamped }) };
       const content = contentOf(next, details);
       if (current && content === contentOf(current.source, before)) return { result: "unchanged", version: current.version };
       // Readers get one essay for a catalogue, so two pieces can't both be its essay.

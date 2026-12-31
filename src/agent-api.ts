@@ -2,10 +2,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type http from "node:http";
 import { z } from "zod";
 import { BadRequest, readBody } from "./body.js";
+import { CLIENT, saveForAgent, type Stamp } from "./crediting.js";
 import type { DB } from "./db.js";
 import { approvedVersion, listReviews, requestedChanges, stateOf } from "./reviews.js";
 import type { Settings } from "./settings.js";
-import { currentVersion, getVersion, listPieces, listVersions, SaveError, savePiece } from "./pieces.js";
+import { currentVersion, getVersion, listPieces, listVersions, SaveError } from "./pieces.js";
 
 /**
  * What iasp-mcp calls for agents, whose tools it has. It can read pieces and save versions, and everything it saves is
@@ -47,6 +48,8 @@ const SAVE = z.strictObject({
   bibtex_content: z.string().nullable().optional(),
   /** Which agent, as iasp-mcp knows it from the connection. */
   saved_by: z.string().trim().min(1).max(200),
+  /** What describes its client, for crediting it. */
+  client: CLIENT.default({}),
 });
 
 function parsed<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -72,7 +75,7 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 
 const SAVE_STATUS = { saved: 201, unchanged: 200, stale: 409, "bad-changes": 422 } as const;
 
-export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick<Settings, "site" | "agentKey" | "targets">, req: http.IncomingMessage, url: URL): Promise<Answer> {
+export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick<Settings, "site" | "agentKey" | "targets">, stamp: Stamp | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
   // One answer for every reason, so that it helps nobody who is guessing.
   if (!key || fromOutside(req) || !hasKey(req, key)) return refusal(401, "This address is for iasp-mcp, with this site's key.");
   const address = /^pieces(?:\/([^/]+)(\/versions)?)?$/.exec(url.pathname.slice(AGENT_API.length));
@@ -97,8 +100,8 @@ export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick
       return { status: 200, body: { site, name, current_version: current.version, review, ...found } };
     }
     if (req.method === "POST" && name && !versionsOnly) {
-      const { saved_by, ...request } = parsed(SAVE, await readJson(req));
-      const result = savePiece(db, name, request, { name: saved_by, kind: "agent" }, targets);
+      const { saved_by, client, ...request } = parsed(SAVE, await readJson(req));
+      const result = await saveForAgent(db, stamp, name, request, saved_by, client, targets);
       return { status: SAVE_STATUS[result.result], body: { site, name, ...result } };
     }
     return refusal(405, "Use GET to read, or POST to save a piece.");

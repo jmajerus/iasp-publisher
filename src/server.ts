@@ -1,6 +1,7 @@
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { AGENT_API, answerAgent } from "./agent-api.js";
+import { type Stamp, stampsAt } from "./crediting.js";
 import { type DB, schemaVersion } from "./db.js";
 import { BadRequest } from "./body.js";
 import { editingPage } from "./editing.js";
@@ -52,7 +53,7 @@ function health(db: DB, site: string): { status: number; body: object } {
   }
 }
 
-export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "ghostDrafts">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp)): http.Server {
+export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "provenanceMcp" | "ghostDrafts">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp), stamp: Stamp | null = stampsAt(settings.provenanceMcp)): http.Server {
   const { site } = settings;
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const target = req.url ?? "/";
@@ -69,7 +70,7 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     }
 
     if (path.startsWith(AGENT_API)) {
-      const { status, body } = await answerAgent(db, settings, req, url);
+      const { status, body } = await answerAgent(db, settings, stamp, req, url);
       return sendJson(req, res, status, body);
     }
 
@@ -77,7 +78,7 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     const caller = await signIn(req);
     if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
     if (reading || req.method === "POST") {
-      const form = (await editingPage(db, settings, caller.name, iasp, req, url)) ?? (await reviewPage(db, settings, caller.name, iasp, req, url));
+      const form = (await editingPage(db, settings, caller.name, iasp, req, url)) ?? (await reviewPage(db, settings, caller.name, iasp, stamp, req, url));
       if (form) return send(req, res, form.status, "html", form.body, { ...(form.location && { location: form.location }), ...(form.cache && { "cache-control": form.cache }) });
     }
     if (!reading) return wrongMethod();

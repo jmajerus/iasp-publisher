@@ -15,6 +15,8 @@ export interface Settings {
   targets: string[];
   /** iasp-mcp's address, for previews, checks and comparisons; null leaves those out. */
   iaspMcp: string | null;
+  /** provenance-mcp's address, for crediting the agents that write; null credits none of them. */
+  provenanceMcp: string | null;
   /** Whether sending a piece for review makes a draft on the Ghost site that iasp-mcp is set up for. */
   ghostDrafts: boolean;
 }
@@ -61,21 +63,25 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   const targets = [...new Set(value("PUBLISHER_TARGETS").split(",").map((t) => t.trim()).filter(Boolean))];
   if (targets.some((t) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t))) problems.push("PUBLISHER_TARGETS: list what pieces can be for in lowercase letters, digits and hyphens, such as 'catalogue,puzzle'.");
 
-  let iaspMcp: string | null = null;
-  if (value("IASP_MCP_URL")) {
+  /** The address of one of the other services, or null. */
+  const service = (name: string, title: string, example: string): string | null => {
+    if (!value(name)) return null;
     try {
-      const url = new URL(value("IASP_MCP_URL"));
+      const url = new URL(value(name));
       if (!/^https?:$/.test(url.protocol) || url.href !== `${url.origin}/`) throw new Error();
-      iaspMcp = url.origin;
+      return url.origin;
     } catch {
-      problems.push("IASP_MCP_URL: give iasp-mcp's address, such as 'http://iasp-mcp.localdomain:8000'.");
+      problems.push(`${name}: give ${title}'s address, such as '${example}'.`);
+      return null;
     }
-  }
+  };
+  const iaspMcp = service("IASP_MCP_URL", "iasp-mcp", "http://iasp-mcp.localdomain:8000");
+  const provenanceMcp = service("PROVENANCE_MCP_URL", "provenance-mcp", "http://provenance-mcp.localdomain:8000");
 
   const drafts = value("GHOST_DRAFTS") || "off";
   if (drafts !== "on" && drafts !== "off") problems.push("GHOST_DRAFTS: 'on' or 'off'.");
   if (drafts === "on" && !value("IASP_MCP_URL")) problems.push("GHOST_DRAFTS: iasp-mcp makes the drafts, so this needs IASP_MCP_URL.");
 
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets, iaspMcp, ghostDrafts: drafts === "on" };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on" };
 }

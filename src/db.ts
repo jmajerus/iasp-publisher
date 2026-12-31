@@ -84,6 +84,17 @@ export const MIGRATIONS: readonly string[] = [
     WHEN EXISTS (SELECT 1 FROM decisions WHERE review = NEW.review)
     BEGIN SELECT RAISE(ABORT, 'a decision is never replaced'); END;
   `,
+  // What is known of the clients of agents that provenance-mcp couldn't credit at the time. A row goes when it can.
+  `
+  CREATE TABLE waiting_credits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece TEXT NOT NULL,
+    version TEXT NOT NULL,
+    client TEXT NOT NULL CHECK (json_valid(client)),
+    UNIQUE (piece, client),
+    FOREIGN KEY (piece, version) REFERENCES versions (piece, version)
+  ) STRICT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
