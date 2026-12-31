@@ -35,7 +35,7 @@ Everything except `/health` needs a sign-in through Cloudflare Access. [`src/sig
 
 ## Development
 
-Needs Node 22 or later.
+Needs Node 22.12 or later.
 
 | Command | What it does |
 |---|---|
