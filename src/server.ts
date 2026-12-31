@@ -1,0 +1,83 @@
+import http from "node:http";
+import { readFileSync } from "node:fs";
+import { type DB, schemaVersion } from "./db.js";
+import type { Settings } from "./settings.js";
+import { type SignIn, SignInError } from "./sign-in.js";
+
+const { version: RELEASE } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+
+const HEADERS = {
+  "cache-control": "no-store",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "referrer-policy": "same-origin",
+  "x-content-type-options": "nosniff",
+};
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function send(req: http.IncomingMessage, res: http.ServerResponse, status: number, type: "json" | "html", body: string, headers: Record<string, string> = {}): void {
+  res
+    .writeHead(status, { ...HEADERS, "content-type": type === "json" ? "application/json" : "text/html; charset=utf-8", "content-length": Buffer.byteLength(body), ...headers })
+    .end(req.method === "HEAD" ? undefined : body);
+}
+const sendJson = (req: http.IncomingMessage, res: http.ServerResponse, status: number, body: unknown, headers?: Record<string, string>) =>
+  send(req, res, status, "json", JSON.stringify(body), headers);
+
+/** What a deploy or a monitor asks. It answers anyone who reaches the port, so it says nothing of what is stored. */
+function health(db: DB, site: string): { status: number; body: object } {
+  try {
+    db.prepare("SELECT 1 FROM versions LIMIT 1").get();
+    return { status: 200, body: { ok: true, site, release: RELEASE, schema: schemaVersion(db) } };
+  } catch (error) {
+    console.error(error);
+    return { status: 503, body: { ok: false, site, release: RELEASE, error: "The database can't be read." } };
+  }
+}
+
+const homePage = (site: string, name: string) => `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(site)}</title>
+<style>body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }</style>
+</head>
+<body>
+<h1>${escapeHtml(site)}</h1>
+<p>Signed in as ${escapeHtml(name)}.</p>
+<p>The pages for pieces aren't built yet.</p>
+</body>
+</html>
+`;
+
+export function createServer(db: DB, { site }: Pick<Settings, "site">, signIn: SignIn): http.Server {
+  const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
+    const path = (req.url ?? "/").split("?")[0];
+    const reading = req.method === "GET" || req.method === "HEAD";
+    const wrongMethod = () => sendJson(req, res, 405, { error: "Use GET." }, { allow: "GET, HEAD" });
+
+    if (path === "/health") {
+      if (!reading) return wrongMethod();
+      const { status, body } = health(db, site);
+      return sendJson(req, res, status, body);
+    }
+
+    // Everything below needs a sign-in, and whether an address exists isn't said without one.
+    const caller = await signIn(req);
+    if (path === "/") {
+      if (!reading) return wrongMethod();
+      if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
+      return send(req, res, 200, "html", homePage(site, caller.name));
+    }
+    sendJson(req, res, 404, { error: "There is nothing at this address." });
+  };
+
+  return http.createServer({ requestTimeout: 30_000 }, (req, res) => {
+    answer(req, res).catch((error: unknown) => {
+      if (!(error instanceof SignInError)) console.error(error);
+      if (res.headersSent) return void res.destroy();
+      if (error instanceof SignInError) sendJson(req, res, error.status, { error: error.message });
+      else sendJson(req, res, 500, { error: "The server failed to answer." });
+    });
+  });
+}
