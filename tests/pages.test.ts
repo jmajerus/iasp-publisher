@@ -28,6 +28,8 @@ const iasp = {
   preview: vi.fn<Iasp["preview"]>(),
   compare: vi.fn<Iasp["compare"]>(),
   element: vi.fn<Iasp["element"]>(),
+  saveDraft: vi.fn<Iasp["saveDraft"]>(),
+  post: vi.fn<Iasp["post"]>(),
 };
 const save = (piece: string, request: SaveRequest, saver: typeof ana | typeof agent = ana) => {
   const result = savePiece(db, piece, request, saver, ["catalogue"]);
@@ -45,7 +47,7 @@ beforeEach(async () => {
   db = openDb(":memory:");
   caller = { kind: "person", name: "Ana", email: "ana@example.org" };
   for (const f of Object.values(iasp)) f.mockReset().mockResolvedValue({ problem: "iasp-mcp can't be reached right now." });
-  base = await listen(createServer(db, { site: "essay", agentKey: null, targets: ["catalogue"], iaspMcp: null }, async () => caller, iasp));
+  base = await listen(createServer(db, { site: "essay", agentKey: null, targets: ["catalogue"], iaspMcp: null, ghostDrafts: false }, async () => caller, iasp));
 });
 
 describe("the list", () => {

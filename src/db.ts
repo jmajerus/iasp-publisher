@@ -47,6 +47,43 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE versions ADD COLUMN bibtex_content TEXT;
   ALTER TABLE versions ADD COLUMN credit TEXT CHECK (json_valid(credit));
   `,
+  // What was sent for review, and what a person decided about it. Both are kept as they were, like the versions.
+  `
+  CREATE TABLE reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece TEXT NOT NULL,
+    version TEXT NOT NULL,
+    sent_by TEXT NOT NULL,
+    sender_kind TEXT NOT NULL CHECK (sender_kind IN ('person', 'agent')),
+    sent_at TEXT NOT NULL,
+    ghost TEXT CHECK (json_valid(ghost)),
+    FOREIGN KEY (piece, version) REFERENCES versions (piece, version)
+  ) STRICT;
+  CREATE INDEX reviews_of_a_piece ON reviews (piece, id);
+
+  CREATE TABLE decisions (
+    review INTEGER PRIMARY KEY REFERENCES reviews (id),
+    decision TEXT NOT NULL CHECK (decision IN ('approved', 'changes')),
+    decided_by TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    note TEXT
+  ) STRICT;
+
+  CREATE TRIGGER reviews_never_change BEFORE UPDATE ON reviews
+    BEGIN SELECT RAISE(ABORT, 'a review never changes'); END;
+  CREATE TRIGGER reviews_are_kept BEFORE DELETE ON reviews
+    BEGIN SELECT RAISE(ABORT, 'a review is never deleted'); END;
+  CREATE TRIGGER reviews_are_not_replaced BEFORE INSERT ON reviews
+    WHEN EXISTS (SELECT 1 FROM reviews WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'a review is never replaced'); END;
+  CREATE TRIGGER decisions_never_change BEFORE UPDATE ON decisions
+    BEGIN SELECT RAISE(ABORT, 'a decision never changes'); END;
+  CREATE TRIGGER decisions_are_kept BEFORE DELETE ON decisions
+    BEGIN SELECT RAISE(ABORT, 'a decision is never deleted'); END;
+  CREATE TRIGGER decisions_are_not_replaced BEFORE INSERT ON decisions
+    WHEN EXISTS (SELECT 1 FROM decisions WHERE review = NEW.review)
+    BEGIN SELECT RAISE(ABORT, 'a decision is never replaced'); END;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

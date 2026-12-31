@@ -3,6 +3,7 @@ import type http from "node:http";
 import { z } from "zod";
 import { BadRequest, readBody } from "./body.js";
 import type { DB } from "./db.js";
+import { approvedVersion, listReviews, stateOf } from "./reviews.js";
 import type { Settings } from "./settings.js";
 import { currentVersion, getVersion, listPieces, listVersions, SaveError, savePiece } from "./pieces.js";
 
@@ -91,7 +92,10 @@ export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick
       if (!current) return refusal(404, `There is no piece '${name}'.`);
       const found = version === undefined ? current : getVersion(db, name, version);
       if (!found) return refusal(404, `'${name}' has no version '${version}'.`);
-      return { status: 200, body: { site, name, current_version: current.version, ...found } };
+      const reviews = listReviews(db, name);
+      const latest = reviews.find((r) => r.version === current.version);
+      const review = { state: stateOf(current.version, reviews), approved_version: approvedVersion(reviews), ...(latest?.note && { changes_requested: latest.note, by: latest.decided_by }) };
+      return { status: 200, body: { site, name, current_version: current.version, review, ...found } };
     }
     if (req.method === "POST" && name && !versionsOnly) {
       const { saved_by, ...request } = parsed(SAVE, await readJson(req));

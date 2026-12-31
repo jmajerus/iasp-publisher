@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { BadRequest, readBody } from "./body.js";
+import { readForm } from "./body.js";
 import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
 import type { Iasp } from "./iasp.js";
@@ -102,10 +102,7 @@ ${more.below}`;
   };
   if (req.method !== "POST") return answer(200, fieldsOf(piece ?? "", current));
 
-  // Another site's page can make a signed-in browser post here. A browser says where a request came from, and a page
-  // can't change what it says.
-  if (req.headers["sec-fetch-site"] !== "same-origin") throw new BadRequest("Save from this site's own form, in an up-to-date browser.", 403);
-  const sent = new URLSearchParams(await readBody(req, "application/x-www-form-urlencoded", MAX_FORM));
+  const sent = await readForm(req, MAX_FORM);
   const f = Object.fromEntries(FIELDS.map((k) => [k, plain(sent.get(k) ?? "")])) as Fields;
   const name = piece ?? f.name.trim();
   const base = piece ? getVersion(db, piece, f.base_version) : null;

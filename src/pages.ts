@@ -2,6 +2,7 @@ import type { DB } from "./db.js";
 import { Html, html } from "./html.js";
 import { ELEMENT_PATH, type Iasp, type Issue } from "./iasp.js";
 import { currentVersion, type Details, type FullVersion, getVersion, listPieces, listVersions, PIECE_NAME, type Target, type Version } from "./pieces.js";
+import { awaitingReview, listReviews, stateOf } from "./reviews.js";
 import { titleOf } from "./title.js";
 
 /** The pages for reading pieces, and what the editing form shares with them. Only a signed-in person gets here. */
@@ -37,6 +38,7 @@ const STYLE = new Html(`
   .source span:target { background: #f59e0b40; }
   textarea { box-sizing: border-box; width: 100%; height: 20rem; }
   textarea.long { height: 65vh; }
+  .note { white-space: pre-wrap; border-left: 4px solid #8886; margin-left: 0; padding-left: .75rem; }
   textarea.short { height: 8rem; }
   .edit input:not([type]) { font: inherit; }
   iframe { width: 100%; height: 80vh; border: 1px solid #8886; background: #fff; }
@@ -66,7 +68,7 @@ export const address = (name: string, view = "", query: Record<string, string> =
   const search = new URLSearchParams(query).toString();
   return `/pieces/${name}${view && `/${view}`}${search && `?${search}`}`;
 };
-const when = (iso: string) => html`<time datetime="${iso}">${iso.slice(0, 16).replace("T", " ")} UTC</time>`;
+export const when = (iso: string) => html`<time datetime="${iso}">${iso.slice(0, 16).replace("T", " ")} UTC</time>`;
 const by = ({ saved_by, saver_kind }: Pick<Version, "saved_by" | "saver_kind">) => html`${saved_by}${saver_kind === "agent" && !saved_by.startsWith("agent ") && " (agent)"}`;
 const target = (t: Target | null) => t && `${t.kind} ${t.id}`;
 export const problem = (text: string) => html`<p class="problem">${text}</p>`;
@@ -76,17 +78,27 @@ function listPage(db: DB, site: string, search: URLSearchParams): { title: strin
   const asked = Number(search.get("offset"));
   const offset = Number.isSafeInteger(asked) && asked > 0 ? asked : 0;
   const { total, pieces } = listPieces(db, { query, limit: PER_PAGE, offset });
+  const awaiting = awaitingReview(db);
   const part = (from: number) => `/?${new URLSearchParams({ ...(query && { query }), offset: String(from) })}`;
   return {
     title: site,
     body: html`<h1>${site}</h1>
 <nav><a href="/new">New piece</a></nav>
+${
+  awaiting.length > 0 &&
+  html`<h2>Awaiting review</h2>
+<table><tbody>${awaiting.map((r) => {
+    const v = currentVersion(db, r.piece)!;
+    return html`<tr><td><a href="${address(r.piece, "review")}">${titleOf(v.source) ?? r.piece}</a></td><td>version ${v.number}</td><td>sent ${when(r.sent_at)} by ${r.sent_by}</td></tr>`;
+  })}</tbody></table>
+<h2>All pieces</h2>`
+}
 <form><label>Find in names and text: <input type="search" name="query" value="${query}" maxlength="200"></label> <button>Find</button></form>
 ${
   pieces.length
     ? html`<table>
-<thead><tr><th>Piece</th><th>For</th><th>Versions</th><th>Last saved</th></tr></thead>
-<tbody>${pieces.map((p) => html`<tr><td><a href="${address(p.name)}">${p.title ?? p.name}</a><br><span class="quiet">${p.name}</span></td><td>${target(p.for)}</td><td>${p.versions}</td><td>${when(p.saved_at)}<br><span class="quiet">${by(p)}</span></td></tr>`)}</tbody>
+<thead><tr><th>Piece</th><th>For</th><th>State</th><th>Versions</th><th>Last saved</th></tr></thead>
+<tbody>${pieces.map((p) => html`<tr><td><a href="${address(p.name)}">${p.title ?? p.name}</a><br><span class="quiet">${p.name}</span></td><td>${target(p.for)}</td><td>${stateOf(p.version, listReviews(db, p.name))}</td><td>${p.versions}</td><td>${when(p.saved_at)}<br><span class="quiet">${by(p)}</span></td></tr>`)}</tbody>
 </table>`
     : html`<p>${total ? "There are no more pieces." : query ? `Nothing has “${query}” in it.` : "There are no pieces yet."}</p>`
 }
@@ -115,13 +127,13 @@ const detailRows = (v: Details): [label: string, value: string | null][] => [
   ["BibTeX", v.bibtex_content],
 ];
 
-function heading(piece: string, v: FullVersion, current: string, view: string): Html {
+export function heading(piece: string, v: FullVersion, current: string, view: string): Html {
   const query: Record<string, string> = v.version === current ? {} : { version: v.version };
   const links: [string, string, string][] = [
     ["", "Source", address(piece, "", query)],
     ["preview", "Preview and checks", address(piece, "preview", query)],
     ["changes", "Changes", address(piece, "changes", query)],
-    ...(v.version === current ? [["edit", "Edit", address(piece, "edit")] as [string, string, string]] : []),
+    ...(v.version === current ? ([["edit", "Edit", address(piece, "edit")], ["review", "Review", address(piece, "review")]] as [string, string, string][]) : []),
   ];
   return html`<h1>${titleOf(v.source) ?? piece}</h1>
 <p class="quiet">${piece} · version ${v.number}${v.version === current ? " (current)" : html`, an earlier one (<a href="${address(piece)}">see the current one</a>)`} · saved ${when(v.saved_at)} by ${by(v)}</p>

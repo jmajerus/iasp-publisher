@@ -1,3 +1,6 @@
+import type { FullVersion } from "./pieces.js";
+import type { GhostDraft } from "./reviews.js";
+
 /**
  * iasp-mcp's endpoints for editors (its docs/editor-api.md). It stores nothing and may be down, so every answer here
  * can be a problem to show in place of the result: the pieces themselves stay readable without it.
@@ -15,6 +18,13 @@ export interface Preview {
   issues: Issue[];
   warnings: string[];
 }
+/** A Ghost post's state, as far as it is used here. */
+export interface GhostPost {
+  /** `not in Ghost` when it was deleted. */
+  outcome?: string;
+  status?: string;
+  body_sha256?: string | null;
+}
 export type Outcome<T> = { answer: T } | { problem: string };
 
 export interface Iasp {
@@ -23,22 +33,30 @@ export interface Iasp {
   compare(before: string, after: string, stage: string | null): Promise<Outcome<{ changes: unknown[] }>>;
   /** The script that defines `<iasp-changes>`. No copy is kept here, so it always fits the answers. */
   element(): Promise<Outcome<string>>;
+  /**
+   * Renders a version into a Ghost draft. With no post named it makes a new one, and never writes over a post that
+   * is there, which may be made from someone else's source. It can't publish, nor change a published post.
+   */
+  saveDraft(version: FullVersion, post: string | null): Promise<Outcome<GhostDraft>>;
+  post(id: string): Promise<Outcome<GhostPost>>;
 }
 
 export const ELEMENT_PATH = "/elements/iasp-editor.js";
 /** Longer than iasp-mcp's own limit, so that its reason arrives. */
 const TIMEOUT_MS = 35_000;
+/** Rendering, looking sources up and several calls to Ghost. Cloudflare gives up on this app's own answer at 100 s. */
+const DRAFT_TIMEOUT_MS = 90_000;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
-  const ask = async (path: string, body?: object): Promise<Outcome<string>> => {
+  const ask = async (path: string, body?: object, limitMs = timeoutMs): Promise<Outcome<string>> => {
     if (!base) return { problem: "This site isn't set up to reach iasp-mcp." };
     try {
       const res = await fetch(base + path, {
-        ...(body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+        ...(body ? { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify(body) } : {}),
         redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(limitMs),
       });
       const text = await res.text();
       if (res.ok) return { answer: text };
@@ -67,11 +85,54 @@ export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
     console.error(`iasp-mcp's answer for ${path} isn't what this release knows.`);
     return { problem: "iasp-mcp's answer can't be read." };
   };
+  /** One of its MCP tools. Its server keeps no session, so a call is a single request. */
+  const tool = async <T>(name: string, args: object, fits: (value: Record<string, unknown>) => boolean, limitMs?: number): Promise<Outcome<T>> => {
+    const got = await ask("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, limitMs);
+    if ("problem" in got) return got;
+    try {
+      const { result, error } = JSON.parse(got.answer) as { result?: { isError?: boolean; content?: { text?: string }[] }; error?: { message?: string } };
+      const text = result?.content?.[0]?.text ?? error?.message ?? "";
+      if (error || result?.isError) return { problem: `iasp-mcp answered: ${text}` };
+      const answer: unknown = JSON.parse(text);
+      if (isObject(answer) && fits(answer)) return { answer: answer as T };
+    } catch {
+      // The same as an answer of another shape.
+    }
+    console.error(`iasp-mcp's answer from ${name} isn't what this release knows.`);
+    return { problem: "iasp-mcp's answer can't be read." };
+  };
+  const isLink = (value: unknown) => typeof value === "string" && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+  const isDraft = (a: Record<string, unknown>) =>
+    typeof a.id === "string" && typeof a.title === "string" && [a.preview_url, a.editor_url, a.url_when_published].every(isLink) && /^[0-9a-f]{64}$/.test(String(a.rendered_sha256)) && Array.isArray(a.warnings);
   const withStage = (stage: string | null) => (stage ? { stage } : {});
   return {
     preview: (source, stage) =>
       askJson("/api/editor/preview", { source, ...withStage(stage) }, (a) => typeof a.html === "string" && Array.isArray(a.issues) && a.issues.every(isObject) && Array.isArray(a.warnings)),
     compare: (before, after, stage) => askJson("/api/editor/compare", { before, after, ...withStage(stage) }, (a) => Array.isArray(a.changes)),
     element: () => ask(ELEMENT_PATH),
+    saveDraft: async (v, post) => {
+      const send = (at: object) =>
+        tool<GhostDraft>(
+          "publish_to_ghost",
+          {
+            markdown: v.source,
+            ...(v.for ? { for: v.for } : {}),
+            ...withStage(v.stage),
+            ...(v.csl ? { csl: v.csl } : {}),
+            ...(v.bibtex_content ? { bibtex_content: v.bibtex_content } : {}),
+            ...(v.credit ? { credit: { provenance: v.credit, placement: "titlepage" } } : {}),
+            ...at,
+          },
+          isDraft,
+          DRAFT_TIMEOUT_MS,
+        );
+      let got = await send(post ? { post_id: post } : { create_only: true });
+      // Someone deleted the post in Ghost.
+      if (post && "problem" in got && got.problem.includes("Ghost has no post with id")) got = await send({ create_only: true });
+      if ("problem" in got) return got;
+      const { id, title, preview_url, editor_url, url_when_published, rendered_sha256, iasp, warnings } = got.answer;
+      return { answer: { id, title, preview_url, editor_url, url_when_published, rendered_sha256, iasp: iasp ?? null, warnings: warnings.map(String) } };
+    },
+    post: (id) => tool("get_ghost_post", { post_id: id }, () => true),
   };
 }

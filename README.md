@@ -48,8 +48,9 @@ People read and write pieces at the site's public address:
 | `/pieces/<name>/preview` | What iasp-mcp's checks found, and the piece as a page |
 | `/pieces/<name>/changes` | What differs from the version before it, or from any earlier one |
 | `/new`, `/pieces/<name>/edit` | A form to start or change a piece, its target and its citation settings. It can check and preview the text without saving |
+| `/pieces/<name>/review` | Where the piece stands, and a person's decision about it |
 
-The three for reading a piece take `?version=` for an earlier version. Approving isn't built yet, nor is changing the credit.
+The three for reading a piece take `?version=` for an earlier version. Changing the credit isn't built yet.
 
 - **A failed save keeps the text.** If someone else saved first, nothing is stored: the form comes back with the person's text, and shows what saving it would change in the new version.
 - **Line endings stay as they were.** Browsers change them all, so the app puts them back. Only a source that mixes both kinds comes out with one.
@@ -57,6 +58,17 @@ The three for reading a piece take `?version=` for an earlier version. Approving
 - **iasp-mcp does the checking, rendering and comparing**, through its [endpoints for editors](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-api.md). `IASP_MCP_URL` is its address. Without an answer from it, the pages still show the sources.
 - **The preview is incomplete.** Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.
 - **A source is never trusted.** The pages show it as text. The preview is in a sandboxed frame that runs no scripts and loads nothing.
+
+## Review
+
+1. **A person sends the current version for review.** With `GHOST_DRAFTS=on`, iasp-mcp renders it into a Ghost draft. That draft is what gets reviewed.
+2. **They approve it, or say what should change.** The list has a section for everything that waits.
+3. **An approved piece is published in Ghost, by a person.** The app doesn't publish yet.
+
+- **An approval is of what the person saw.** It is refused when a newer version was saved, when the piece was sent again, or when someone edited the draft in Ghost. If iasp-mcp can't say whether the draft was edited, it is refused too.
+- **The first send never writes over a post that is there.** It makes a new draft, or names the post it found. If that post is this piece's own, give its id in the form. Later sends go to the same post.
+- **A published post isn't touched.** iasp-mcp refuses, and says to unpublish it in Ghost first.
+- **Reviews and decisions are only added to**, like versions. Which version is approved follows from them.
 
 ## Agents
 
@@ -69,7 +81,7 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 | `GET /api/agent/pieces/<name>/versions` | Lists its versions, without their sources |
 | `POST /api/agent/pieces/<name>` | Saves a version: `base_version`, `saved_by`, and `source` or `changes`, or only details |
 
-- **Every save is recorded as an agent's.** The API has no way to approve or publish, and must never get one.
+- **Every save is recorded as an agent's.** The API has no way to approve or publish, and must never get one. An agent can read where a piece stands, with the note of a person who asked for changes (`review`).
 - **It can't change the credit.** Agents can read it. Crediting the agent that saved isn't built yet; until then, a version says only who saved it.
 - **The key crosses the network in every request.** Over `http://`, use it only on a network you trust, as with the other services here; anywhere else, put HTTPS in front.
 - **It refuses anything that came through Cloudflare**, even with the key.

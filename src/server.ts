@@ -6,6 +6,7 @@ import { BadRequest } from "./body.js";
 import { editingPage } from "./editing.js";
 import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
 import { readingPage } from "./pages.js";
+import { reviewPage } from "./reviewing.js";
 import type { Settings } from "./settings.js";
 import { type SignIn, SignInError } from "./sign-in.js";
 
@@ -51,7 +52,7 @@ function health(db: DB, site: string): { status: number; body: object } {
   }
 }
 
-export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp)): http.Server {
+export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "ghostDrafts">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp)): http.Server {
   const { site } = settings;
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const target = req.url ?? "/";
@@ -76,7 +77,7 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     const caller = await signIn(req);
     if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
     if (reading || req.method === "POST") {
-      const form = await editingPage(db, settings, caller.name, iasp, req, url);
+      const form = (await editingPage(db, settings, caller.name, iasp, req, url)) ?? (await reviewPage(db, settings, caller.name, iasp, req, url));
       if (form) return send(req, res, form.status, "html", form.body, { ...(form.location && { location: form.location }), ...(form.cache && { "cache-control": form.cache }) });
     }
     if (!reading) return wrongMethod();
