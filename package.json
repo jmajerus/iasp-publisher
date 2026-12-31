@@ -1,0 +1,27 @@
+{
+  "name": "iasp-publisher",
+  "version": "0.0.1",
+  "description": "Keeps essays or blog posts written in IASP Markdown, and takes them through review to a Ghost site",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "conformance:fetch": "node -e \"fetch('https://raw.githubusercontent.com/jmajerus/iasp-mcp/main/conformance/save-rules.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.text()}).then(t=>require('fs').writeFileSync('tests/conformance/save-rules.json',t))\""
+  },
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.5"
+  }
+}
