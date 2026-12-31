@@ -3,15 +3,17 @@ import { z } from "zod";
 import { BadRequest, readBody, sameText } from "./body.js";
 import { CLIENT, saveForAgent } from "./crediting.js";
 import type { DB } from "./db.js";
+import type { Iasp } from "./iasp.js";
 import { approvedVersion, listReviews, requestedChanges, stateOf } from "./reviews.js";
 import type { Provenance } from "./provenance.js";
+import { sendForAgent } from "./sending.js";
 import type { Settings } from "./settings.js";
 import { currentVersion, getVersion, listPieces, listVersions, SaveError } from "./pieces.js";
 
 /**
- * What iasp-mcp calls for agents, whose tools it has. It can read pieces and save versions, and everything it saves is
- * recorded as an agent's. There is no approving or publishing here, and there never should be: those need a person's
- * own sign-in.
+ * What iasp-mcp calls for agents, whose tools it has. It can read pieces, save versions and send them for review, and
+ * all of it is recorded as an agent's. There is no approving or publishing here, and there never should be: those need a
+ * person's own sign-in.
  */
 export const AGENT_API = "/api/agent/";
 
@@ -37,6 +39,9 @@ const LIST = z.strictObject({
   offset: z.coerce.number().int().min(0).optional(),
 });
 const READ = z.strictObject({ version: z.string().optional() });
+/** Which agent, as iasp-mcp knows it from the connection. */
+const AGENT = z.string().trim().min(1).max(200);
+const SEND = z.strictObject({ version: z.string(), sent_by: AGENT });
 const SAVE = z.strictObject({
   base_version: z.string().nullable(),
   source: z.string().optional(),
@@ -46,8 +51,7 @@ const SAVE = z.strictObject({
   stage: z.enum(["final", "draft"]).nullable().optional(),
   csl: z.string().nullable().optional(),
   bibtex_content: z.string().nullable().optional(),
-  /** Which agent, as iasp-mcp knows it from the connection. */
-  saved_by: z.string().trim().min(1).max(200),
+  saved_by: AGENT,
   /** What describes its client, for crediting it. */
   client: CLIENT.default({}),
 });
@@ -71,18 +75,25 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 }
 
 const SAVE_STATUS = { saved: 201, unchanged: 200, stale: 409, "bad-changes": 422 } as const;
+const SEND_STATUS = { sent: 201, "in-review": 200, approved: 200, stale: 409, "changes-requested": 409, errors: 422, "not-sent": 409 } as const;
 
-export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick<Settings, "site" | "agentKey" | "targets">, provenance: Provenance | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
+export async function answerAgent(db: DB, { site, agentKey: key, targets, ghostDrafts }: Pick<Settings, "site" | "agentKey" | "targets" | "ghostDrafts">, iasp: Iasp, provenance: Provenance | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
   // One answer for every reason, so that it helps nobody who is guessing.
   if (!key || !hasKey(req, key)) return refusal(401, "This address is for iasp-mcp, with this site's key.");
-  const address = /^pieces(?:\/([^/]+)(\/versions)?)?$/.exec(url.pathname.slice(AGENT_API.length));
+  const address = /^pieces(?:\/([^/]+)(?:\/(versions|review))?)?$/.exec(url.pathname.slice(AGENT_API.length));
   if (!address) return refusal(404, "There is nothing at this address.");
-  const [, name, versionsOnly] = address;
+  const [, name, part] = address;
   const query = Object.fromEntries(url.searchParams);
   try {
-    if (req.method === "GET") {
+    if (req.method === "POST" && name && part === "review") {
+      const { version, sent_by } = parsed(SEND, await readJson(req));
+      if (!currentVersion(db, name)) return refusal(404, `There is no piece '${name}'.`);
+      const result = await sendForAgent(db, iasp, ghostDrafts, name, version, sent_by);
+      return { status: SEND_STATUS[result.result], body: { site, name, ...result } };
+    }
+    if (req.method === "GET" && part !== "review") {
       if (!name) return { status: 200, body: { site, ...listPieces(db, parsed(LIST, query)) } };
-      if (versionsOnly) {
+      if (part === "versions") {
         parsed(z.strictObject({}), query);
         const versions = listVersions(db, name);
         return versions.length ? { status: 200, body: { site, name, versions } } : refusal(404, `There is no piece '${name}'.`);
@@ -96,12 +107,12 @@ export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick
       const review = { state: stateOf(current.version, reviews), approved_version: approvedVersion(reviews), changes_requested: requestedChanges(reviews) };
       return { status: 200, body: { site, name, current_version: current.version, review, ...found } };
     }
-    if (req.method === "POST" && name && !versionsOnly) {
+    if (req.method === "POST" && name && !part) {
       const { saved_by, client, ...request } = parsed(SAVE, await readJson(req));
       const result = await saveForAgent(db, provenance, name, request, saved_by, client, targets);
       return { status: SAVE_STATUS[result.result], body: { site, name, ...result } };
     }
-    return refusal(405, "Use GET to read, or POST to save a piece.");
+    return refusal(405, part === "review" ? "Use POST to send a piece for review." : "Use GET to read, or POST to save a piece.");
   } catch (error) {
     if (error instanceof BadRequest) return refusal(error.status, error.message);
     if (error instanceof SaveError) return refusal(400, error.message);

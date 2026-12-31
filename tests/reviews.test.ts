@@ -178,9 +178,10 @@ describe("a review", () => {
     person = null;
     for (const fields of attempts) expect((await send(fields)).status).toBe(401);
     expect((await ask("GET", PAGE)).status).toBe(401);
-    for (const path of ["pieces/tides/review", "pieces/tides/approve"]) {
-      expect((await ask("POST", `/api/agent/${path}`, "{}", { authorization: `Bearer ${KEY}`, "content-type": "application/json" })).status).toBe(404);
-    }
+    const byKey = async (path: string, body: object) => (await ask("POST", `/api/agent/${path}`, JSON.stringify(body), { authorization: `Bearer ${KEY}`, "content-type": "application/json" })).status;
+    for (const path of ["pieces/tides/approve", "pieces/tides/review/approve", "pieces/tides/decision"]) expect(await byKey(path, {}), path).toBe(404);
+    for (const more of [{ do: "approve" }, { review: Number(latest()), decision: "approved" }]) expect(await byKey("pieces/tides/review", { version: first, sent_by: "x", ...more })).toBe(400);
+    for (const headers of [{ authorization: `Bearer ${KEY}` }, {}]) expect((await ask("POST", PAGE, `do=approve&review=${latest()}`, { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", ...headers })).status).toBe(401);
     expect([listReviews(db, "tides").length, state()]).toEqual([1, "in review"]);
   });
 });
@@ -370,5 +371,94 @@ describe("iasp-mcp's Ghost tools", () => {
     }
     expect(await (await mcp(() => ({ raw: '{"jsonrpc":"2.0","id":1,"error":{"message":"Tool not found"}}' }))).post("p1")).toEqual({ problem: "iasp-mcp answered: Tool not found" });
     expect(await (await mcp(() => ({ json: { status: "published", body_sha256: SHA } }))).post("p1")).toEqual({ answer: { status: "published", body_sha256: SHA } });
+  });
+});
+
+describe("sending by an agent", () => {
+  const CLEAN = { answer: { html: "<p>Tides</p>", issues: [], warnings: [] } };
+  const agentSend = async (version: string, body: object = {}, piece = "tides") => {
+    const got = await ask("POST", `/api/agent/pieces/${piece}/review`, JSON.stringify({ version, sent_by: agent.name, ...body }), { authorization: `Bearer ${KEY}`, "content-type": "application/json" });
+    return { status: got.status, body: JSON.parse(got.text) };
+  };
+  beforeEach(() => void iasp.preview.mockResolvedValue(CLEAN));
+
+  it("makes the draft and puts the piece before a person, as the agent's", async () => {
+    const warning = { severity: "warning", code: "citation-unresolved", line: 1, message: "No record." };
+    iasp.preview.mockResolvedValue({ answer: { ...CLEAN.answer, issues: [warning], warnings: ["Look <here>.", "Slow."] } });
+    expect(await agentSend(first)).toEqual({ status: 201, body: { site: "essay", name: "tides", result: "sent", version: first, preview_url: DRAFT.preview_url, issues: [warning], warnings: ["Look <here>.", "Slow."] } });
+    expect(iasp.preview).toHaveBeenCalledWith("# Tides\n", expect.objectContaining({ version: first }));
+    expect(iasp.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ version: first }), null, []);
+    expect(listReviews(db, "tides")).toMatchObject([{ version: first, sent_by: agent.name, sender_kind: "agent", decision: null }]);
+    expect((await ask("GET", "/")).text).toContain(`by ${agent.name}`);
+    expect((await ask("GET", PAGE)).text).toContain(`${agent.name} sent it`);
+    expect((await send({ do: "approve", review: latest() })).status).toBe(303);
+  });
+
+  it("changes nothing for a version that waits or is approved", async () => {
+    await send({ do: "send", version: first });
+    const both = await Promise.all([agentSend(first), agentSend(first)]);
+    for (const got of both) expect(got).toMatchObject({ status: 200, body: { result: "in-review" } });
+    await send({ do: "approve", review: latest() });
+    expect(await agentSend(first)).toMatchObject({ status: 200, body: { result: "approved" } });
+    expect([listReviews(db, "tides").length, iasp.saveDraft.mock.calls.length, state()]).toEqual([1, 1, "approved"]);
+  });
+
+  it("sends once when asked twice at the same time", async () => {
+    iasp.preview.mockImplementation(() => new Promise((done) => setTimeout(() => done(CLEAN), 100))); // so that they overlap
+    const both = await Promise.all([agentSend(first), agentSend(first)]);
+    expect(both.map((r) => r.body.result)).toEqual(["sent", "in-review"]);
+    expect([listReviews(db, "tides").length, iasp.saveDraft.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it("needs a new version once a person asked for changes", async () => {
+    await agentSend(first);
+    await send({ do: "changes", review: latest(), note: "Cite it." });
+    expect(await agentSend(first)).toMatchObject({ status: 409, body: { result: "changes-requested", changes_requested: { version: first, note: "Cite it.", by: "Ana" } } });
+    const second = save({ base_version: first, source: "# Tides 2\n" });
+    expect(await agentSend(first)).toMatchObject({ status: 409, body: { result: "stale", current_version: second } });
+    expect((await agentSend(second)).body.result).toBe("sent");
+    expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.objectContaining({ version: second }), "p1", []);
+  });
+
+  it("isn't done with an error in the text, or when it can't be checked", async () => {
+    const misquote = { severity: "error", code: "quote-text-differs", line: 3, message: "The words differ." };
+    iasp.preview.mockResolvedValueOnce({ answer: { ...CLEAN.answer, issues: [misquote] } });
+    expect(await agentSend(first)).toMatchObject({ status: 422, body: { result: "errors", issues: [misquote] } });
+    iasp.preview.mockResolvedValueOnce({ problem: "iasp-mcp can't be reached right now." });
+    expect(await agentSend(first)).toMatchObject({ status: 409, body: { result: "not-sent", reason: "The piece can't be checked. iasp-mcp can't be reached right now." } });
+    iasp.saveDraft.mockResolvedValueOnce({ problem: "iasp-mcp answered: Ghost already has a post." });
+    expect(await agentSend(first)).toMatchObject({ status: 409, body: { result: "not-sent", reason: expect.stringContaining("Ghost already has a post") } });
+    expect([listReviews(db, "tides"), state()]).toEqual([[], "draft"]);
+    expect((await send({ do: "send", version: first })).status).toBe(303); // a person may
+  });
+
+  it("never replaces an edit that someone made in Ghost", async () => {
+    await agentSend(first);
+    const second = save({ base_version: first, source: "# Tides 2\n" });
+    for (const answer of [{ status: "draft", body_sha256: "b".repeat(64) }, { status: "draft", body_sha256: null }]) {
+      iasp.post.mockResolvedValueOnce({ answer });
+      expect(await agentSend(second)).toMatchObject({ status: 409, body: { result: "not-sent", reason: expect.stringContaining("someone may have edited it") } });
+    }
+    iasp.post.mockResolvedValueOnce({ problem: "iasp-mcp can't be reached right now." });
+    expect((await agentSend(second)).body.reason).toContain("can't be checked");
+    expect(iasp.saveDraft).toHaveBeenCalledTimes(1);
+    iasp.post.mockResolvedValueOnce({ answer: { outcome: "not in Ghost" } });
+    expect((await agentSend(second)).body.result).toBe("sent");
+  });
+
+  it("waits until every agent is credited", async () => {
+    db.prepare("INSERT INTO waiting_credits (piece, version, client) VALUES ('tides', ?, '{}')").run(first);
+    expect(await agentSend(first)).toMatchObject({ status: 409, body: { result: "not-sent", reason: expect.stringContaining("credit doesn't name every agent") } });
+    expect(iasp.preview).not.toHaveBeenCalled();
+  });
+
+  it("works without Ghost, and only for a request that fits", async () => {
+    await start(false);
+    expect((await agentSend(first)).body).toMatchObject({ result: "sent", preview_url: null });
+    expect([iasp.saveDraft.mock.calls.length, iasp.post.mock.calls.length, state()]).toEqual([0, 0, "in review"]);
+    expect((await agentSend("1-x", {}, "winds")).status).toBe(404);
+    for (const body of [{ sent_by: " " }, { version: null }, { post: "p9" }]) expect((await agentSend(first, body)).status).toBe(400);
+    expect((await ask("GET", "/api/agent/pieces/tides/review", "", { authorization: `Bearer ${KEY}` })).status).toBe(405);
+    expect((await ask("POST", "/api/agent/pieces/tides/review", "{}", { "content-type": "application/json" })).status).toBe(401);
   });
 });
