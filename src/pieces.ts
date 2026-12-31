@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { applyChanges, type Change, type ChangeProblem } from "./changes.js";
 import type { DB } from "./db.js";
+import { titleOf } from "./title.js";
 
 /**
  * Where pieces (essays or blog posts) are kept, by the save rules in iasp-mcp's docs/editor-and-resolved-document.md.
- * The editor, the MCP tools and any script all save through `savePiece`.
+ * The editor, the API for agents and any script all save through `savePiece`.
  */
 
-/** Who is saving, from the sign-in or the MCP connection. Never from anything in the request. */
+/** Who is saving: a person from their sign-in, or an agent, as iasp-mcp knows it from the MCP connection. */
 export interface Saver {
   name: string;
   kind: "person" | "agent";
@@ -47,6 +48,8 @@ export class SaveError extends Error {}
 /** A piece's permanent name, as in its address: `why-tides-turn`. */
 export const PIECE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_NAME = 100;
+/** As long as iasp-mcp will check and preview. A long book chapter is about 150,000 characters. */
+export const MAX_SOURCE = 500_000;
 
 const COLUMNS = "version, number, base, saved_by, saver_kind, saved_at";
 
@@ -67,6 +70,25 @@ export function getVersion(db: DB, piece: string, version: string): (Version & {
 /** Every version of a piece, oldest first, without the sources. */
 export function listVersions(db: DB, piece: string): Version[] {
   return db.prepare(`SELECT ${COLUMNS} FROM versions WHERE piece = ? ORDER BY number`).all(piece) as Version[];
+}
+
+export interface PieceSummary extends Omit<Version, "number" | "base"> {
+  name: string;
+  title: string | null;
+  /** How many versions it has. */
+  versions: number;
+}
+
+/** Pieces with their current versions, the latest saved first. `query` is looked for in names and sources. */
+export function listPieces(db: DB, { query = "", limit = 50, offset = 0 }: { query?: string; limit?: number; offset?: number } = {}): { total: number; pieces: PieceSummary[] } {
+  const from = `FROM versions v WHERE number = (SELECT max(number) FROM versions WHERE piece = v.piece)
+    AND (@query = '' OR instr(lower(piece), lower(@query)) OR instr(lower(source), lower(@query)))`;
+  const { total } = db.prepare(`SELECT count(*) AS total ${from}`).get({ query }) as { total: number };
+  // A title is near the start, so the rest of a long source isn't read for a list.
+  const rows = db
+    .prepare(`SELECT piece AS name, substr(source, 1, 20000) AS start, version, number AS versions, saved_by, saver_kind, saved_at ${from} ORDER BY saved_at DESC, piece LIMIT @limit OFFSET @offset`)
+    .all({ query, limit, offset }) as (Omit<PieceSummary, "title"> & { start: string })[];
+  return { total, pieces: rows.map(({ name, start, ...rest }) => ({ name, title: titleOf(start), ...rest })) };
 }
 
 export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Saver): SaveResult {
@@ -93,6 +115,7 @@ export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Sa
         if ("problems" in applied) return { result: "bad-changes", problems: applied.problems };
         next = applied.source;
       }
+      if (next.length > MAX_SOURCE) throw new SaveError(`The source would have ${next.length} characters, and ${MAX_SOURCE} is the most a piece can have.`);
       // Half of a character pair has no UTF-8 form, so it would be stored as something else.
       if (!next.isWellFormed()) throw new SaveError("The source has half of a character pair in it, which can't be stored as it is.");
       if (current && next === current.source) return { result: "unchanged", version: current.version };

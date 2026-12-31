@@ -9,6 +9,8 @@ export interface Settings {
   accessTeam: string;
   /** Who may use this instance: the name to record on what they save, by the address they sign in with. */
   people: Map<string, string>;
+  /** The key iasp-mcp shows when it passes on an agent's call; null when agents can't reach this instance. */
+  agentKey: string | null;
 }
 
 export class SettingsError extends Error {}
@@ -57,6 +59,9 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
     problems.push("PUBLISHER_PEOPLE: list who may sign in, as 'Name <address>', with commas between them.");
   }
 
+  const agentKey = value("PUBLISHER_AGENT_KEY") || null;
+  if (agentKey && !/^[\w-]{32,}$/.test(agentKey)) problems.push("PUBLISHER_AGENT_KEY: use 32 letters and digits or more, such as from 'openssl rand -hex 32'.");
+
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey };
 }
