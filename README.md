@@ -2,7 +2,7 @@
 
 Keeps essays or blog posts written in [IASP](https://github.com/jmajerus/iasp) Markdown, and takes them through review to a Ghost site. AI agents and people write; only a person approves and publishes.
 
-**Status:** just started. Storage works. There is no server, no MCP tool and no page yet.
+**Status:** just started. Storage and sign-in work. There are no MCP tools and no pages for pieces yet.
 
 The design is in [iasp-mcp](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-and-resolved-document.md#essays-and-blog-posts-the-publishing-app). Each Ghost site has its own instance of this app, in its own container, with its own settings and SQLite database. Checking, previewing and comparing are done by iasp-mcp, which stores no documents.
 
@@ -19,12 +19,27 @@ These are the [save rules](https://github.com/jmajerus/iasp-mcp/blob/main/docs/e
 
 A change to the database is a new entry at the end of `MIGRATIONS` in [`src/db.ts`](src/db.ts). An entry that has been released is never edited.
 
+## Signing in
+
+Everything except `/health` needs a sign-in through Cloudflare Access. [`src/sign-in.ts`](src/sign-in.ts) checks the token that Access signs, and that the person is listed in `PUBLISHER_PEOPLE`.
+
+- **An agent isn't its owner.** An agent signs in through a person's account, but Access marks a token that an MCP client got with an `oauth` claim. A token with that claim is an agent's, and can never do what only a person may.
+- **The LAN is no sign-in.** The other services on this network trust it. Here that would let any program on it approve and publish.
+- **What this can't tell apart:** a program that uses a person's own browser session, or a token that `cloudflared access login` got for them, looks like that person.
+
+## Settings
+
+[`.env.example`](.env.example) lists them. The server won't start until they are complete, and says everything that is missing.
+
+`/health` gives the instance's name, its release and its database schema. It answers without a sign-in to anyone who can reach the port.
+
 ## Development
 
 Needs Node 22 or later.
 
 | Command | What it does |
 |---|---|
+| `npm run serve` | Starts the server with the settings in `.env` |
 | `npm test` | Runs the tests |
 | `npm run typecheck` | Checks the types |
 | `npm run build` | Compiles to `dist/` |
