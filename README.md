@@ -66,7 +66,7 @@ The three for reading a piece take `?version=` for an earlier version. Changing 
 3. **An approved piece is published in Ghost, by a person.** The app doesn't publish yet.
 
 - **An approval is of what the person saw.** It is refused when a newer version was saved, when the piece was sent again, or when someone edited the draft in Ghost. If iasp-mcp can't say whether the draft was edited, it is refused too.
-- **The first send never writes over a post that is there.** It makes a new draft, or names the post it found. If that post is this piece's own, give its id in the form: it is used only when its tag in Ghost (`#cc-<kind>-<id>`) is that of the piece's target. Later sends go to the same post.
+- **The first send never writes over a post that is there.** It makes a new draft, or names the post it found. If that post is this piece's own, give its id in the form: it is used only when its tag in Ghost (`#cc-<kind>-<id>`) is that of the piece's target, and no other piece was sent to it or ever had that target. Later sends go to the same post.
 - **A published post isn't touched.** iasp-mcp refuses, and says to unpublish it in Ghost first.
 - **Reviews and decisions are only added to**, like versions. Which version is approved follows from them.
 

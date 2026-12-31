@@ -1,5 +1,5 @@
 import type { DB } from "./db.js";
-import { currentVersion, type Saver } from "./pieces.js";
+import { currentVersion, type Saver, type Target } from "./pieces.js";
 
 /**
  * What was sent for review, and what a person decided. Both are only ever added to. Which version is approved follows
@@ -60,6 +60,21 @@ export function requestedChanges(reviews: Review[]): { version: string; note: st
   const last = reviews.find((r) => r.decision);
   return last?.decision === "changes" ? { version: last.version, note: last.note, by: last.decided_by, at: last.decided_at } : null;
 }
+
+/**
+ * Another piece that this Ghost post may be of: one that was sent to it, or one that ever was for the same target. A
+ * post keeps its tag when its piece gets another target, and a send whose answer was lost left a post that no review
+ * names.
+ */
+export const otherPieceOf = (db: DB, piece: string, post: string, target: Target): string | null =>
+  (db
+    .prepare(
+      `SELECT piece FROM reviews WHERE piece <> @piece AND json_extract(ghost, '$.id') = @post
+       UNION SELECT piece FROM versions WHERE piece <> @piece AND for_kind = @kind AND for_id = @id
+       LIMIT 1`,
+    )
+    .pluck()
+    .get({ piece, post, kind: target.kind, id: target.id }) as string | undefined) ?? null;
 
 /** Where a piece stands, from its current version and its reviews. */
 export function stateOf(current: string, reviews: Review[]): State {

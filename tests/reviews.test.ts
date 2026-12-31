@@ -148,6 +148,29 @@ describe("a review", () => {
     expect(db.prepare("SELECT count(*) FROM decisions").pluck().get()).toBe(1);
   });
 
+  it("doesn't approve while the piece is being sent again", async () => {
+    await send({ do: "send", version: first });
+    const seen = latest();
+    let written = () => {};
+    const writing = new Promise<void>((started) =>
+      iasp.saveDraft.mockImplementationOnce(async () => {
+        started();
+        await new Promise<void>((r) => (written = r));
+        return { answer: DRAFT };
+      }),
+    );
+    const resend = send({ do: "send", version: first });
+    await writing;
+    const decisions = [send({ do: "approve", review: seen }), send({ do: "changes", review: seen, note: "No." })];
+    await new Promise((r) => setTimeout(r, 50));
+    const decided = db.prepare("SELECT count(*) FROM decisions").pluck().get();
+    written(); // before anything can fail, as later tests' sends would wait for this one
+    expect(decided).toBe(0);
+    expect((await resend).status).toBe(303);
+    for (const got of await Promise.all(decisions)) expect([got.status, got.text.includes("sent again")]).toEqual([409, true]);
+    expect(state()).toBe("in review");
+  });
+
   it("is decided by a person, from this site's own form", async () => {
     await send({ do: "send", version: first });
     const attempts: Record<string, string>[] = [{ do: "send", version: first }, { do: "approve", review: latest() }];
@@ -188,6 +211,32 @@ describe("sending", () => {
     expect((await name()).status).toBe(303);
     expect(iasp.post).toHaveBeenLastCalledWith("p9");
     expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.anything(), "p9");
+  });
+
+  it("doesn't take over a post that may be another piece's", async () => {
+    const other = (request: SaveRequest) => {
+      const result = savePiece(db, "waves", request, agent, ["catalogue"]);
+      if (result.result !== "saved") throw new Error(result.result);
+      return result.version;
+    };
+    iasp.post.mockResolvedValue({ answer: { status: "draft", body_sha256: SHA, tags: [{ name: "#cc-catalogue-sea" }] } });
+    const waves = (version: string, post: string) => ask("POST", "/pieces/waves/review", new URLSearchParams({ do: "send", version, post }).toString(), { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" });
+    // Its own post keeps the tag when 'tides' is for something else, and 'waves' takes its place.
+    await send({ do: "send", version: first });
+    save({ base_version: first, for: { kind: "catalogue", id: "moon" } });
+    const w = other({ base_version: null, source: "# Waves\n", for: { kind: "catalogue", id: "sea" } });
+    iasp.saveDraft.mockClear();
+    // p1 was recorded for 'tides'. p7 is of no review, as when a send's answer was lost.
+    for (const post of ["p1", "p7"]) {
+      const got = await waves(w, post);
+      expect([got.status, got.text.includes("may be of the piece 'tides'")], post).toEqual([409, true]);
+    }
+    // A post that was sent to from another piece, though that one never had this target.
+    const w2 = other({ base_version: w, for: { kind: "catalogue", id: "foam" } });
+    iasp.post.mockResolvedValue({ answer: { status: "draft", tags: [{ name: "#cc-catalogue-foam" }] } });
+    expect((await waves(w2, "p1")).text).toContain("may be of the piece 'tides'");
+    expect(iasp.saveDraft).not.toHaveBeenCalled();
+    expect((await waves(w2, "p7")).status).toBe(303);
   });
 
   it("can't take over a post for a piece that isn't for anything", async () => {
