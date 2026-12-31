@@ -13,8 +13,10 @@ const KEY = "k".repeat(64);
 const SHA = "a".repeat(64);
 const DRAFT: GhostDraft = {
   id: "p1", title: "Tides", preview_url: "https://essays.example/p/1/", editor_url: "https://essays.example/ghost/#/editor/post/p1", url_when_published: "https://essays.example/tides/",
-  rendered_sha256: SHA, iasp: { renderer: "abc" }, warnings: ["Look <here>."],
+  rendered_sha256: SHA, details: { title: "Tides", excerpt: null, tags: ["Sea", "#cc-catalogue-sea"] }, iasp: { renderer: "abc" }, warnings: ["Look <here>."],
 };
+/** The draft as `get_ghost_post` shows it. */
+const POST = { status: "draft", title: "Tides", custom_excerpt: null as string | null, tags: [{ name: "Sea" }, { name: "#cc-catalogue-sea" }], body_sha256: SHA as string | null };
 const ana = { name: "Ana", kind: "person" } as const;
 const agent = { name: "agent through claude.ai", kind: "agent" } as const;
 
@@ -57,7 +59,7 @@ beforeEach(async () => {
   person = "Ana";
   for (const f of Object.values(iasp)) f.mockReset().mockResolvedValue({ problem: "iasp-mcp can't be reached right now." });
   iasp.saveDraft.mockResolvedValue({ answer: DRAFT });
-  iasp.post.mockResolvedValue({ answer: { status: "draft", body_sha256: SHA } });
+  iasp.post.mockResolvedValue({ answer: POST });
   first = save({ base_version: null, source: "# Tides\n", for: { kind: "catalogue", id: "sea" } });
   await start(true);
 });
@@ -342,7 +344,8 @@ describe("iasp-mcp's Ghost tools", () => {
 
   it("are asked for a new draft with everything that changes how it reads", async () => {
     const v2 = save({ base_version: first, source: "x\n", stage: "draft", csl: "apa", bibtex_content: "@book{a}", credit: { contributors: ["Ana"] } }, ana);
-    const real = await mcp(() => ({ json: { ...DRAFT, action: "created", stylesheet: "linked" } }));
+    const { details: _, ...answered } = DRAFT;
+    const real = await mcp((name) => ({ json: name === "get_ghost_post" ? POST : { ...answered, action: "created", stylesheet: "linked" } }));
     expect(await real.saveDraft(currentVersion(db, "tides")!, null, [{ kind: "catalogue", id: "moon" }])).toEqual({ answer: DRAFT });
     expect(currentVersion(db, "tides")!.version).toBe(v2);
     expect(calls).toEqual([
@@ -350,14 +353,23 @@ describe("iasp-mcp's Ghost tools", () => {
         name: "publish_to_ghost",
         arguments: { markdown: "x\n", for: { kind: "catalogue", id: "sea" }, not_for: [{ kind: "catalogue", id: "moon" }], stage: "draft", csl: "apa", bibtex_content: "@book{a}", credit: { provenance: { contributors: ["Ana"] }, placement: "titlepage" }, create_only: true },
       },
+      { name: "get_ghost_post", arguments: { post_id: "p1" } },
     ]);
+  });
+
+  it("give what Ghost has after a save, unless it is of another text or can't be read", async () => {
+    const v = currentVersion(db, "tides")!;
+    const after = async (post: object) => (await (await mcp((name) => (name === "get_ghost_post" ? post : { json: DRAFT }))).saveDraft(v, null, [])) as { answer: GhostDraft };
+    const excerpt = await after({ json: { ...POST, custom_excerpt: "Short." } });
+    expect(excerpt.answer.details).toEqual({ ...DRAFT.details, excerpt: "Short." });
+    for (const post of [{ error: "Ghost is down." }, { json: { outcome: "not in Ghost" } }, { json: { ...POST, body_sha256: "b".repeat(64) } }]) expect(await after(post)).toEqual({ answer: { ...DRAFT, details: null } });
   });
 
   it("make a new draft when the known post was deleted, but not after another failure", async () => {
     const v = currentVersion(db, "tides")!;
     const gone = await mcp((_, args) => (args.post_id ? { error: "Ghost has no post with id 'p1'; leave post_id out to create a new draft." } : { json: { ...DRAFT, id: "p2" } }));
     expect(await gone.saveDraft(v, "p1", [])).toMatchObject({ answer: { id: "p2" } });
-    expect(calls.map((c) => [c.arguments.post_id, c.arguments.create_only])).toEqual([["p1", undefined], [undefined, true]]);
+    expect(calls.map((c) => [c.name, c.arguments.post_id, c.arguments.create_only])).toEqual([["publish_to_ghost", "p1", undefined], ["publish_to_ghost", undefined, true], ["get_ghost_post", "p2", undefined]]);
     const live = await mcp(() => ({ error: "The Ghost post 'tides' is published, and publish_to_ghost only writes drafts." }));
     expect(await live.saveDraft(v, "p1", [])).toEqual({ problem: "iasp-mcp answered: The Ghost post 'tides' is published, and publish_to_ghost only writes drafts." });
     expect(calls).toHaveLength(1);
@@ -435,15 +447,29 @@ describe("sending by an agent", () => {
   it("never replaces an edit that someone made in Ghost", async () => {
     await agentSend(first);
     const second = save({ base_version: first, source: "# Tides 2\n" });
-    for (const answer of [{ status: "draft", body_sha256: "b".repeat(64) }, { status: "draft", body_sha256: null }]) {
-      iasp.post.mockResolvedValueOnce({ answer });
-      expect(await agentSend(second)).toMatchObject({ status: 409, body: { result: "not-sent", reason: expect.stringContaining("someone may have edited it") } });
+    const edits: [object, string][] = [
+      [{ body_sha256: "b".repeat(64) }, "(text)"],
+      [{ body_sha256: null }, "(text)"],
+      [{ title: "Tides, again" }, "(title)"],
+      [{ custom_excerpt: "Short." }, "(excerpt)"],
+      [{ tags: [...POST.tags, { name: "Moon" }] }, "(tags)"],
+      [{ title: "T", tags: [] }, "(title, tags)"],
+      [{ tags: undefined }, "can't be checked"],
+    ];
+    for (const [edit, said] of edits) {
+      iasp.post.mockResolvedValueOnce({ answer: { ...POST, ...edit } });
+      expect(await agentSend(second), said).toMatchObject({ status: 409, body: { result: "not-sent", reason: expect.stringContaining(said) } });
     }
     iasp.post.mockResolvedValueOnce({ problem: "iasp-mcp can't be reached right now." });
     expect((await agentSend(second)).body.reason).toContain("can't be checked");
     expect(iasp.saveDraft).toHaveBeenCalledTimes(1);
     iasp.post.mockResolvedValueOnce({ answer: { outcome: "not in Ghost" } });
+    // What Ghost had after this one isn't known, so the next can't be compared.
+    iasp.saveDraft.mockResolvedValueOnce({ answer: { ...DRAFT, details: null } });
     expect((await agentSend(second)).body.result).toBe("sent");
+    const third = save({ base_version: second, source: "# Tides 3\n" });
+    expect((await agentSend(third)).body.reason).toContain("can't be checked");
+    expect((await send({ do: "send", version: third })).status).toBe(303);
   });
 
   it("waits until every agent is credited", async () => {

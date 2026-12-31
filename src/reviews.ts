@@ -6,6 +6,12 @@ import { currentVersion, type Saver, type Target } from "./pieces.js";
  * from them, so it can't disagree with them.
  */
 
+export interface GhostDetails {
+  title: string;
+  excerpt: string | null;
+  tags: string[];
+}
+
 /** The Ghost draft that a review is of, as iasp-mcp answered when it was made. */
 export interface GhostDraft {
   id: string;
@@ -15,6 +21,8 @@ export interface GhostDraft {
   url_when_published: string;
   /** The fingerprint of the body that was sent. Another one in Ghost means someone edited it there. */
   rendered_sha256: string;
+  /** What else a save writes, as Ghost had it after this one; null when that couldn't be read. */
+  details: GhostDetails | null;
   /** Which IASP rendered it. */
   iasp: unknown;
   warnings: string[];

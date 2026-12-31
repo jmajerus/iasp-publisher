@@ -116,7 +116,7 @@ An agent can't do all that a person can on the review page:
 
 - It can't send a version again, which would replace the draft while someone reads it.
 - It can't send a version with an error in it, nor one that a person turned down.
-- It can't replace a draft that someone edited in Ghost.
+- It can't replace a draft whose text, title, excerpt or tags someone changed in Ghost since it was last sent.
 - It can't choose the post in Ghost.
 
 ### Crediting them

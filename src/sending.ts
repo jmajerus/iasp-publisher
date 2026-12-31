@@ -1,6 +1,6 @@
 import { waitingCredits } from "./crediting.js";
 import type { DB } from "./db.js";
-import type { Iasp, Issue } from "./iasp.js";
+import { ghostDetails, type Iasp, type Issue } from "./iasp.js";
 import { currentVersion, formerTargets, type FullVersion, getVersion, type Saver } from "./pieces.js";
 import { type GhostDraft, listReviews, otherPieceOf, recordReview, requestedChanges, stateOf } from "./reviews.js";
 
@@ -59,12 +59,20 @@ export async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: stri
   return null;
 }
 
-/** Why an agent's text may not replace that of the draft, or null when it may: someone's edit in Ghost would be lost. */
+/** Why an agent's save may not replace the draft, or null when it may: what someone changed in Ghost would be lost. */
 async function editedInGhost(iasp: Iasp, draft: GhostDraft): Promise<string | null> {
   const got = await iasp.post(draft.id);
   if ("problem" in got) return `Whether someone edited the draft in Ghost can't be checked. ${got.problem}`;
-  if (got.answer.outcome === "not in Ghost" || got.answer.body_sha256 === draft.rendered_sha256) return null;
-  return "The draft in Ghost isn't as it was sent, so someone may have edited it there, and sending would replace that. Ask a person to look: they can put the edit into the source, or send the piece themselves from its review page.";
+  if (got.answer.outcome === "not in Ghost") return null;
+  const now = ghostDetails(got.answer);
+  const then = draft.details;
+  const ask = "Ask a person to look: they can put the edit into the source, or send the piece themselves from its review page.";
+  if (!now || !then) return `Whether someone edited the draft in Ghost can't be checked: its title, excerpt and tags aren't known. ${ask}`;
+  const changed = [
+    got.answer.body_sha256 !== draft.rendered_sha256 && "text",
+    ...(["title", "excerpt", "tags"] as const).map((k) => JSON.stringify(now[k]) !== JSON.stringify(then[k]) && k),
+  ].filter(Boolean);
+  return changed.length ? `Someone may have edited the draft in Ghost since it was sent (${changed.join(", ")}), and sending could replace that. ${ask}` : null;
 }
 
 export type AgentSend =
