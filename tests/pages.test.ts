@@ -123,11 +123,12 @@ describe("the preview", () => {
     expect(csp).toContain("script-src 'self';");
   });
 
-  it("says so when there is none", async () => {
+  it("says so when there is none, and shows the source", async () => {
     save("tides", { base_version: null, source: "One.\n" });
     const { status, text } = await get("/pieces/tides/preview");
     expect(status).toBe(200);
     expect(read(text)).toContain("There is no preview: iasp-mcp can't be reached right now.");
+    expect(text).toContain('<span id="L1">One.</span>');
   });
 });
 
@@ -170,7 +171,8 @@ describe("the changes", () => {
     expect(text).toContain("hidden change");
     expect(iasp.compare).not.toHaveBeenCalled();
     expect((await get(`/pieces/tides/changes?version=${one}`)).text).toContain("nothing to compare");
-    expect((await get(`/pieces/tides/changes?version=${two}&from=${two}`)).status).toBe(200);
+    // Only from an earlier version: not backwards, and not from itself.
+    for (const [version, from] of [[one, two], [two, two]]) expect((await get(`/pieces/tides/changes?version=${version}&from=${from}`)).status).toBe(404);
   });
 });
 

@@ -119,12 +119,13 @@ function heading(piece: string, v: FullVersion, current: string, view: string): 
 <nav>${links.map(([id, label, href]) => (id === view ? html`<a href="${href}" aria-current="page">${label}</a>` : html`<a href="${href}">${label}</a>`))}</nav>`;
 }
 
+const numbered = (source: string) => html`<h2>Source</h2>
+<div class="source">${source.split(/\r\n|\r|\n/).map((line, i) => html`<span id="L${i + 1}">${line}</span>`)}</div>`;
+
 function sourceView(db: DB, piece: string, v: FullVersion): Html {
   const details = detailRows(v).filter(([, value]) => value !== null);
-  const lines = v.source.split(/\r\n|\r|\n/).map((line, i) => html`<span id="L${i + 1}">${line}</span>`);
   return html`${details.length > 0 && html`<table><tbody>${details.map(([label, value]) => html`<tr><th scope="row">${label}</th><td><pre>${value}</pre></td></tr>`)}</tbody></table>`}
-<h2>Source</h2>
-<div class="source">${lines}</div>
+${numbered(v.source)}
 <h2>Versions</h2>
 <table>
 <thead><tr><th>Version</th><th>Saved</th><th>By</th><th></th></tr></thead>
@@ -139,7 +140,8 @@ const issueRow = (piece: string, version: string, i: Issue) =>
 
 async function previewView(iasp: Iasp, piece: string, v: FullVersion): Promise<Html> {
   const got = await iasp.preview(v.source, v.stage);
-  if ("problem" in got) return problem(`There is no preview: ${got.problem}`);
+  if ("problem" in got) return html`${problem(`There is no preview: ${got.problem}`)}
+${numbered(v.source)}`;
   const { html: document, issues, warnings } = got.answer;
   return html`<h2>Checks</h2>
 ${issues.length || warnings.length ? html`<table><tbody>${issues.map((i) => issueRow(piece, v.version, i))}${warnings.map((w) => html`<tr><td></td><td>renderer</td><td>${String(w)}</td></tr>`)}</tbody></table>` : html`<p>Nothing to report.</p>`}
@@ -201,7 +203,7 @@ export async function readingPage(db: DB, site: string, person: string, iasp: Ia
   else if (view === "changes") {
     const from = url.searchParams.get("from") ?? v.base;
     const before = from === null ? null : getVersion(db, piece, from);
-    if (from !== null && !before) return answer(NOT_FOUND);
+    if (from !== null && !(before && before.number < v.number)) return answer(NOT_FOUND);
     body = await changesView(iasp, piece, before, v, listVersions(db, piece));
   } else body = sourceView(db, piece, v);
   return answer({ title: titleOf(v.source) ?? piece, body: html`${heading(piece, v, current.version, view)}
