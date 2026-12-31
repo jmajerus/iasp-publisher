@@ -26,9 +26,9 @@ The commands below need SSH to `authoring` on the container with a key, and pass
 3. starts the new release on a port that only the container reaches, and waits for `/health` to name that release
 4. switches over, and checks `/health` again
 
-Only one deploy or restore runs at a time on a container; a second is refused.
+Deploys, restores, backups and new settings never overlap on a container. One that finds another running waits for up to a minute, and then gives up. The nightly backup waits for up to 15 minutes.
 
-If any step fails, the previous release starts again. If the schema had changed, the backup is put back, and the failed release's database is kept as `publisher.db.failed-<release>`. Three releases are kept.
+If any step fails, the previous release starts again. If the schema had changed, the backup is put back, and the failed release's database is kept as `publisher.db.failed-<release>`. If the app can't be stopped, the database isn't touched, and the script says where everything is. Three releases are kept, the running one and the one before it always among them.
 
 ## Backups
 
@@ -47,7 +47,7 @@ sudo ls /var/lib/iasp-publisher/backups
 iasp-publisher restore /var/lib/iasp-publisher/backups/nightly-2026-12-31.db
 ```
 
-The backup is checked and brought up to date before the app stops. The database it replaces is kept as `publisher.db.replaced-<time>`. These kept copies are never removed automatically.
+The backup is checked and brought up to date before the app stops. If the restore fails before the app is started on it, the database is put back as it was. The database it replaces is kept as `publisher.db.replaced-<time>`. These kept copies are never removed automatically.
 
 ## Files on a container
 

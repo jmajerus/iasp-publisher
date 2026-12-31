@@ -5,8 +5,8 @@ Description=iasp-publisher: back up the database
 Type=oneshot
 User=publisher
 Group=publisher
-WorkingDirectory=/opt/iasp-publisher/current
-ExecStart=/usr/bin/node --env-file=/etc/iasp-publisher/env dist/main.js backup /var/lib/iasp-publisher/backups
+# Waits for a deploy or a restore to end, and only then looks which release is the current one.
+ExecStart=/usr/bin/flock -w 900 /etc/iasp-publisher /bin/sh -c 'cd /opt/iasp-publisher/current && exec /usr/bin/node --env-file=/etc/iasp-publisher/env dist/main.js backup /var/lib/iasp-publisher/backups'
 UMask=0027
 NoNewPrivileges=yes
 ProtectSystem=strict
