@@ -39,6 +39,7 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 | `POST /api/agent/pieces/<name>` | Saves a version: `base_version`, `source` or `changes`, and `saved_by` |
 
 - **Every save is recorded as an agent's.** The API has no way to approve or publish, and must never get one.
+- **The key crosses the network in every request.** Over `http://`, use it only on a network you trust, as with the other services here; anywhere else, put HTTPS in front.
 - **It refuses anything that came through Cloudflare**, even with the key.
 - A save answers 201 (saved), 200 (unchanged), 409 (the piece has moved on; the answer has its current source) or 422 (the changes don't fit). A source can have 500,000 characters.
 

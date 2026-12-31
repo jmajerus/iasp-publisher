@@ -84,11 +84,13 @@ export function listPieces(db: DB, { query = "", limit = 50, offset = 0 }: { que
   const from = `FROM versions v WHERE number = (SELECT max(number) FROM versions WHERE piece = v.piece)
     AND (@query = '' OR instr(lower(piece), lower(@query)) OR instr(lower(source), lower(@query)))`;
   const { total } = db.prepare(`SELECT count(*) AS total ${from}`).get({ query }) as { total: number };
-  // A title is near the start, so the rest of a long source isn't read for a list.
   const rows = db
-    .prepare(`SELECT piece AS name, substr(source, 1, 20000) AS start, version, number AS versions, saved_by, saver_kind, saved_at ${from} ORDER BY saved_at DESC, piece LIMIT @limit OFFSET @offset`)
-    .all({ query, limit, offset }) as (Omit<PieceSummary, "title"> & { start: string })[];
-  return { total, pieces: rows.map(({ name, start, ...rest }) => ({ name, title: titleOf(start), ...rest })) };
+    .prepare(`SELECT piece AS name, source, version, number AS versions, saved_by, saver_kind, saved_at ${from} ORDER BY saved_at DESC, piece LIMIT @limit OFFSET @offset`)
+    .iterate({ query, limit, offset }) as IterableIterator<Omit<PieceSummary, "title"> & { source: string }>;
+  // One at a time, so that a long list of long pieces isn't all in memory.
+  const pieces: PieceSummary[] = [];
+  for (const { name, source, ...rest } of rows) pieces.push({ name, title: titleOf(source), ...rest });
+  return { total, pieces };
 }
 
 export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Saver): SaveResult {

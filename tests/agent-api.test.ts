@@ -153,6 +153,12 @@ describe("reading", () => {
     expect((await call("GET", "pieces?qurey=x")).status).toBe(400);
   });
 
+  it("finds a title after long front matter", async () => {
+    await save("tides", { base_version: null, source: `---\nnotes: "${"x".repeat(30_000)}"\ntitle: Tides\n---\n` });
+    await save("clouds", { base_version: null, source: `${"Text.\n".repeat(5_000)}\n# Clouds\n` });
+    expect((await call("GET", "pieces")).body.pieces.map((p: any) => p.title).sort()).toEqual(["Clouds", "Tides"]);
+  });
+
   it("reads a piece, an earlier version and its history", async () => {
     const first = (await save("tides", { base_version: null, source: "one" })).body.version;
     const second = (await save("tides", { base_version: first, source: "two" })).body.version;
@@ -164,6 +170,26 @@ describe("reading", () => {
     }
     expect((await call("DELETE", "pieces/tides")).status).toBe(405);
   });
+});
+
+it("answers the next request on a connection after refusing one it didn't read", async () => {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  const send = (method: string, headers: Record<string, string>, body?: Buffer) =>
+    new Promise<number>((resolve, reject) => {
+      const req = http.request({ agent, port, host: "127.0.0.1", method, path: "/api/agent/pieces/tides", headers, timeout: 2000 }, (res) => {
+        res.resume().on("end", () => resolve(res.statusCode!));
+      });
+      req.on("timeout", () => req.destroy(new Error("No answer."))).on("error", reject).end(body);
+    });
+  const key = { authorization: `Bearer ${KEY}` };
+  for (const size of [10, 5 * 1024 * 1024]) {
+    const refused: [Record<string, string>, number][] = [[{}, 401], [{ ...key, "content-type": "text/plain" }, 400], [{ ...key, "content-type": "application/json" }, size > 10 ? 413 : 400]];
+    for (const [headers, status] of refused) {
+      expect(await send("POST", headers, Buffer.alloc(size, "x"))).toBe(status);
+      expect(await send("GET", key)).toBe(404);
+    }
+  }
+  agent.destroy();
 });
 
 it("answers an address it can't read", async () => {
