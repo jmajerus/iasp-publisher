@@ -42,9 +42,11 @@ const STYLE = new Html(`
   textarea.short { height: 8rem; }
   .edit input:not([type]) { font: inherit; }
   iframe { width: 100%; height: 80vh; border: 1px solid #8886; background: #fff; }
+  /* Its own colours are for a light page, and its menus don't shrink. */
+  provenance-editor { color-scheme: light; background: #fff; color: #111; border: 1px solid #8886; padding: .5rem .75rem; margin: 1rem 0; overflow-x: auto; }
 `);
 
-export function page(site: string, person: string, title: string, body: Html, script = false): string {
+export function page(site: string, person: string, title: string, body: Html, script: string | null = null): string {
   return html`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -52,7 +54,7 @@ export function page(site: string, person: string, title: string, body: Html, sc
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title === site ? site : `${title} · ${site}`}</title>
 <style>${STYLE}</style>
-${script && html`<script type="module" src="${ELEMENT_PATH}"></script>`}
+${script && html`<script type="module" src="${script}"></script>`}
 </head>
 <body>
 <header><a href="/">${site}</a><span>Signed in as ${person}.</span></header>
@@ -107,12 +109,12 @@ ${
 }
 
 /** The credit as stored: names, with whatever else is kept about each. */
-function creditText(credit: Details["credit"]): string | null {
+export function creditText(credit: Details["credit"]): string | null {
   if (!credit) return null;
-  const { contributors, collaboration, reviewedBy } = credit as { contributors: (string | { name: string; model?: unknown; kind?: unknown })[]; collaboration?: unknown; reviewedBy?: unknown };
+  const { contributors, collaboration, reviewedBy } = credit as { contributors: (string | { name: string; model?: unknown; kind?: unknown; reasoning?: unknown; switch?: unknown })[]; collaboration?: unknown; reviewedBy?: unknown };
   const names = contributors.map((c) => {
     if (typeof c === "string") return c;
-    const more = [c.kind, c.model].filter((v) => typeof v === "string");
+    const more = [c.kind, c.model, c.reasoning && `reasoning ${c.reasoning}`, c.switch].filter((v) => typeof v === "string");
     return more.length ? `${c.name} (${more.join(", ")})` : c.name;
   });
   return [names.join("; "), typeof collaboration === "string" && `Collaboration: ${collaboration}`, typeof reviewedBy === "string" && `Reviewed by ${reviewedBy}`].filter(Boolean).join("\n");
@@ -133,7 +135,7 @@ export function heading(piece: string, v: FullVersion, current: string, view: st
     ["", "Source", address(piece, "", query)],
     ["preview", "Preview and checks", address(piece, "preview", query)],
     ["changes", "Changes", address(piece, "changes", query)],
-    ...(v.version === current ? ([["edit", "Edit", address(piece, "edit")], ["review", "Review", address(piece, "review")]] as [string, string, string][]) : []),
+    ...(v.version === current ? ([["edit", "Edit", address(piece, "edit")], ["credit", "Credit", address(piece, "credit")], ["review", "Review", address(piece, "review")]] as [string, string, string][]) : []),
   ];
   return html`<h1>${titleOf(v.source) ?? piece}</h1>
 <p class="quiet">${piece} · version ${v.number}${v.version === current ? " (current)" : html`, an earlier one (<a href="${address(piece)}">see the current one</a>)`} · saved ${when(v.saved_at)} by ${by(v)}</p>
@@ -225,7 +227,7 @@ export const NOT_FOUND = { status: 404, title: "Not found", body: html`<h1>Not f
 
 /** The page at an address. One that needs iasp-mcp is still answered without it. */
 export async function readingPage(db: DB, site: string, person: string, iasp: Iasp, url: URL): Promise<Page> {
-  const answer = ({ status = 200, title, body, script }: { status?: number; title: string; body: Html; script?: boolean }): Page => ({ status, body: page(site, person, title, body, script) });
+  const answer = ({ status = 200, title, body, script }: { status?: number; title: string; body: Html; script?: string }): Page => ({ status, body: page(site, person, title, body, script) });
   if (url.pathname === "/") return answer(listPage(db, site, url.searchParams));
 
   const [, piece, view = ""] = /^\/pieces\/([^/]+)(?:\/(preview|changes))?$/.exec(url.pathname) ?? [];
@@ -243,5 +245,5 @@ export async function readingPage(db: DB, site: string, person: string, iasp: Ia
     body = await changesView(iasp, piece, before, v, listVersions(db, piece));
   } else body = sourceView(db, piece, v);
   return answer({ title: titleOf(v.source) ?? piece, body: html`${heading(piece, v, current.version, view)}
-${body}`, script: view === "changes" });
+${body}`, script: view === "changes" ? ELEMENT_PATH : undefined });
 }

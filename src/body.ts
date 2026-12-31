@@ -28,11 +28,26 @@ export async function readBody(req: http.IncomingMessage, type: string, limit: n
   }
 }
 
+const fromHere = (req: http.IncomingMessage) => {
+  if (req.headers["sec-fetch-site"] !== "same-origin") throw new BadRequest("Send this from the site's own form, in an up-to-date browser.", 403);
+};
+
 /**
  * A form that a person sent from this site's own page. Another site's page can make a signed-in browser post here, but
  * the browser says where a request came from, and a page can't change what it says.
  */
 export async function readForm(req: http.IncomingMessage, limit: number): Promise<URLSearchParams> {
-  if (req.headers["sec-fetch-site"] !== "same-origin") throw new BadRequest("Send this from the site's own form, in an up-to-date browser.", 403);
+  fromHere(req);
   return new URLSearchParams(await readBody(req, "application/x-www-form-urlencoded", limit));
+}
+
+/** What a script on this site's own page sent. */
+export async function readJsonForm(req: http.IncomingMessage, limit: number): Promise<unknown> {
+  fromHere(req);
+  const text = await readBody(req, "application/json", limit);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new BadRequest("The request isn't JSON.");
+  }
 }

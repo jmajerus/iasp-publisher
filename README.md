@@ -48,9 +48,10 @@ People read and write pieces at the site's public address:
 | `/pieces/<name>/preview` | What iasp-mcp's checks found, and the piece as a page |
 | `/pieces/<name>/changes` | What differs from the version before it, or from any earlier one |
 | `/new`, `/pieces/<name>/edit` | A form to start or change a piece, its target and its citation settings. It can check and preview the text without saving |
+| `/pieces/<name>/credit` | Who is credited, for a person to change |
 | `/pieces/<name>/review` | Where the piece stands, and a person's decision about it |
 
-The three for reading a piece take `?version=` for an earlier version. Changing the credit isn't built yet.
+The three for reading a piece take `?version=` for an earlier version.
 
 - **A failed save keeps the text.** If someone else saved first, nothing is stored: the form comes back with the person's text, and shows what saving it would change in the new version.
 - **Line endings stay as they were.** Browsers change them all, so the app puts them back. Only a source that mixes both kinds comes out with one.
@@ -58,6 +59,16 @@ The three for reading a piece take `?version=` for an earlier version. Changing 
 - **iasp-mcp does the checking, rendering and comparing**, through its [endpoints for editors](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-api.md). `IASP_MCP_URL` is its address. Without an answer from it, the pages still show the sources.
 - **The preview is incomplete.** Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.
 - **A source is never trusted.** The pages show it as text. The preview is in a sandboxed frame that runs no scripts and loads nothing.
+
+## Changing the credit
+
+The credit page shows [provenance-mcp's `<provenance-editor>`](https://github.com/jmajerus/provenance-mcp/blob/main/docs/DESIGN.md#editor-element), the web component that Concept Clusters uses too. With it a person says what their own part was, names an AI that couldn't be recognised, sets its model, adds or removes contributors, and records who reviewed the piece.
+
+- **The rules are provenance-mcp's.** This app passes on the component's script and its questions, so the browser talks only to this app, and there is no copy to fall behind.
+- **"You" is who is signed in**, by the name in `PUBLISHER_PEOPLE`. The browser never says who that is.
+- **Saving makes a new version**, which has to be reviewed like any other. The changes are made to the credit stored here, not to the copy the browser had. If someone changed the credit meanwhile, nothing is saved.
+- **The byline shown is the one iasp-mcp prints.**
+- **While provenance-mcp is down**, the page shows the credit as it is, and it can't be changed.
 
 ## Review
 
@@ -92,7 +103,7 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 With `PROVENANCE_MCP_URL` set, an agent that starts a piece or changes it substantially is added to its credit, in the version it saves. [provenance-mcp](https://github.com/jmajerus/provenance-mcp) says which AI system it is, from what iasp-mcp saw of its client (`client`).
 
 - **Substantial** means that 200 characters or more are in words that are new or gone. Moving text, correcting a word or changing a setting earns no credit.
-- **An agent that can't be recognised** is credited as `generative assistance`, unless the credit names an AI already. Behind a Cloudflare MCP portal that is every agent, because the portal hides them. A person can then say which it was. It doesn't wait like one that provenance-mcp couldn't be asked about: asking again wouldn't help, and the piece could never be sent.
+- **An agent that can't be recognised** is credited as `generative assistance`, unless the credit names an AI already. Behind a Cloudflare MCP portal that is every agent, because the portal hides them. A person can then say which it was, on the credit page. It doesn't wait like one that provenance-mcp couldn't be asked about: asking again wouldn't help, and the piece could never be sent.
 - **When provenance-mcp can't be reached**, the version is saved and the agent's credit waits. The next save that earns credit brings it along, or a person has it recorded on the review page. Until then the piece can't be sent for review.
 - Only what describes the client is kept while it waits, and nothing about the user.
 
