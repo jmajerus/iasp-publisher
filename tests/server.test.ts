@@ -55,7 +55,7 @@ beforeAll(async () => {
   signing = pair.privateKey;
   keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), alg: "RS256", kid: "one" }] });
   db = openDb(":memory:");
-  server = createServer(db, { site: "essays", agentKey: null, targets: [] }, accessSignIn({ accessTeam: TEAM, people }, keys));
+  server = createServer(db, { site: "essays", agentKey: null, targets: [], iaspMcp: null }, accessSignIn({ accessTeam: TEAM, people }, keys));
   base = await listen(server);
 });
 afterAll(() => {
@@ -132,7 +132,7 @@ describe("the server", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const closed = openDb(":memory:");
     closed.close();
-    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [] }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
+    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
     const res = await fetch(`${await listen(broken)}/health`);
     expect([res.status, ((await res.json()) as { ok: boolean }).ok]).toEqual([503, false]);
     broken.close();
@@ -175,7 +175,9 @@ describe("settings", () => {
       people: expect.any(Map),
       agentKey: null,
       targets: [],
+      iaspMcp: null,
     });
+    expect(readSettings({ ...ENV, IASP_MCP_URL: "http://iasp-mcp.localdomain:8000/" }).iaspMcp).toBe("http://iasp-mcp.localdomain:8000");
     expect(readSettings({ ...ENV, PUBLISHER_TARGETS: "catalogue, puzzle,catalogue" }).targets).toEqual(["catalogue", "puzzle"]);
     const { people: read } = readSettings({ ...ENV, PUBLISHER_PEOPLE: "Ana Example <Ana@example.org>, Ben <ben@example.org>," });
     expect([...read]).toEqual([["ana@example.org", "Ana Example"], ["ben@example.org", "Ben"]]);
@@ -194,6 +196,7 @@ describe("settings", () => {
     for (const team of ["team.example", "http://team.example", "https://team.example/x", "https://u@team.example"]) expect(complaints({ ...ENV, ACCESS_TEAM_DOMAIN: team }), team).toEqual(["ACCESS_TEAM_DOMAIN"]);
     for (const list of ["ana@example.org", "<ana@example.org>", "Ana <ana>", "Ana <a@b.c>, Ben <A@b.c>"]) expect(complaints({ ...ENV, PUBLISHER_PEOPLE: list }), list).toEqual(["PUBLISHER_PEOPLE"]);
     for (const port of ["x", "-1", "70000", "1.5"]) expect(complaints({ ...ENV, PUBLISHER_PORT: port }), port).toEqual(["PUBLISHER_PORT"]);
+    for (const url of ["iasp-mcp:8000", "http://iasp-mcp:8000/mcp", "file:///x"]) expect(complaints({ ...ENV, IASP_MCP_URL: url }), url).toEqual(["IASP_MCP_URL"]);
     for (const targets of ["Catalogue", "a b", "a:b"]) expect(complaints({ ...ENV, PUBLISHER_TARGETS: targets }), targets).toEqual(["PUBLISHER_TARGETS"]);
   });
 });
