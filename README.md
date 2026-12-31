@@ -21,7 +21,7 @@ A version also has these details. They change what readers see as the source doe
 |---|---|
 | `for` | What the piece is written for: `{kind, id}`, such as the catalogue `tides`. Only one piece at a time can be for the same thing. `PUBLISHER_TARGETS` lists the kinds a site has; a blog has none |
 | `stage`, `csl`, `bibtex_content` | How iasp-mcp renders it, under the names of its arguments. `csl` is a style's name, never a path |
-| `credit` | Who wrote it, in [provenance-mcp's shape](https://github.com/jmajerus/provenance-mcp/blob/main/schema/provenance.schema.json). Only a person can change it |
+| `credit` | Who wrote it, in [provenance-mcp's shape](https://github.com/jmajerus/provenance-mcp/blob/main/schema/provenance.schema.json). An agent is added to it when it saves, and only a person can change it otherwise |
 
 The title, summary and tags are in the source's front matter, where iasp-mcp reads them, and nowhere else.
 
@@ -82,10 +82,19 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 | `POST /api/agent/pieces/<name>` | Saves a version: `base_version`, `saved_by`, and `source` or `changes`, or only details |
 
 - **Every save is recorded as an agent's.** The API has no way to approve or publish, and must never get one. An agent can read where a piece stands (`review`). `changes_requested` holds what a person last asked for, and of which version, until a version is approved.
-- **It can't change the credit.** Agents can read it. Crediting the agent that saved isn't built yet; until then, a version says only who saved it.
+- **An agent can't say who is credited.** Agents can read the credit. The app adds them to it, as below.
 - **The key crosses the network in every request.** Over `http://`, use it only on a network you trust, as with the other services here; anywhere else, put HTTPS in front.
 - **It refuses anything that came through Cloudflare**, even with the key.
 - A save answers 201 (saved), 200 (unchanged), 409 (the piece has moved on; the answer has its current source and details) or 422 (the changes don't fit). A source can have 500,000 characters.
+
+### Crediting them
+
+With `PROVENANCE_MCP_URL` set, an agent that starts a piece or changes it substantially is added to its credit, in the version it saves. [provenance-mcp](https://github.com/jmajerus/provenance-mcp) says which AI system it is, from what iasp-mcp saw of its client (`client`).
+
+- **Substantial** means that 200 characters or more are in words that are new or gone. Moving text, correcting a word or changing a setting earns no credit.
+- **An agent that can't be recognised** is credited as `generative assistance`, unless the credit names an AI already. Behind a Cloudflare MCP portal that is every agent, because the portal hides them. A person can then say which it was.
+- **When provenance-mcp can't be reached**, the version is saved and the agent's credit waits. The next save that earns credit brings it along, or a person has it recorded on the review page. Until then the piece can't be sent for review.
+- Only what describes the client is kept while it waits, and nothing about the user.
 
 ## Settings
 

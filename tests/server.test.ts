@@ -55,7 +55,7 @@ beforeAll(async () => {
   signing = pair.privateKey;
   keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), alg: "RS256", kid: "one" }] });
   db = openDb(":memory:");
-  server = createServer(db, { site: "essays", agentKey: null, targets: [], iaspMcp: null, ghostDrafts: false }, accessSignIn({ accessTeam: TEAM, people }, keys));
+  server = createServer(db, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, accessSignIn({ accessTeam: TEAM, people }, keys));
   base = await listen(server);
 });
 afterAll(() => {
@@ -132,7 +132,7 @@ describe("the server", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const closed = openDb(":memory:");
     closed.close();
-    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null, ghostDrafts: false }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
+    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
     const res = await fetch(`${await listen(broken)}/health`);
     expect([res.status, ((await res.json()) as { ok: boolean }).ok]).toEqual([503, false]);
     broken.close();
@@ -176,6 +176,7 @@ describe("settings", () => {
       agentKey: null,
       targets: [],
       iaspMcp: null,
+      provenanceMcp: null,
       ghostDrafts: false,
     });
     expect(readSettings({ ...ENV, IASP_MCP_URL: "http://iasp-mcp.localdomain:8000/" }).iaspMcp).toBe("http://iasp-mcp.localdomain:8000");
@@ -198,6 +199,7 @@ describe("settings", () => {
     for (const list of ["ana@example.org", "<ana@example.org>", "Ana <ana>", "Ana <a@b.c>, Ben <A@b.c>"]) expect(complaints({ ...ENV, PUBLISHER_PEOPLE: list }), list).toEqual(["PUBLISHER_PEOPLE"]);
     for (const port of ["x", "-1", "70000", "1.5"]) expect(complaints({ ...ENV, PUBLISHER_PORT: port }), port).toEqual(["PUBLISHER_PORT"]);
     for (const url of ["iasp-mcp:8000", "http://iasp-mcp:8000/mcp", "file:///x"]) expect(complaints({ ...ENV, IASP_MCP_URL: url }), url).toEqual(["IASP_MCP_URL"]);
+    expect(complaints({ ...ENV, PROVENANCE_MCP_URL: "provenance-mcp:8000" })).toEqual(["PROVENANCE_MCP_URL"]);
     expect(complaints({ ...ENV, GHOST_DRAFTS: "yes" })).toEqual(["GHOST_DRAFTS"]);
     expect(complaints({ ...ENV, GHOST_DRAFTS: "on" })).toEqual(["GHOST_DRAFTS"]);
     expect(readSettings({ ...ENV, GHOST_DRAFTS: "on", IASP_MCP_URL: "http://iasp-mcp:8000" }).ghostDrafts).toBe(true);

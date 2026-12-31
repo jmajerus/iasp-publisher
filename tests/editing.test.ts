@@ -23,7 +23,7 @@ const save = (piece: string, request: SaveRequest) => {
   return result.version;
 };
 const start = async (targets = ["catalogue"]) => {
-  const server = createServer(db, { site: "essay", agentKey: null, targets, iaspMcp: null, ghostDrafts: false }, async () => caller, iasp).listen(0, "127.0.0.1");
+  const server = createServer(db, { site: "essay", agentKey: null, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => caller, iasp).listen(0, "127.0.0.1");
   servers.push(server);
   await once(server, "listening");
   port = (server.address() as AddressInfo).port;

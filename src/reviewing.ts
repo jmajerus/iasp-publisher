@@ -1,5 +1,6 @@
 import type http from "node:http";
 import { readForm } from "./body.js";
+import { creditWaiting, type Stamp, type Waiting, waitingCredits } from "./crediting.js";
 import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
 import type { Iasp } from "./iasp.js";
@@ -60,6 +61,7 @@ async function notItsPost(db: DB, iasp: Iasp, piece: string, target: FullVersion
 async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: string, version: string, givenPost: string, person: string): Promise<string | null> {
   const v = getVersion(db, piece, version);
   if (!v || currentVersion(db, piece)?.version !== version) return "A newer version was saved after you opened this page. Read what changed, and send that one.";
+  if (waitingCredits(db, piece).length) return "It wasn't sent. Its credit doesn't name every agent yet: record the credit first.";
   const sender = { name: person, kind: "person" } as const;
   if (!ghostDrafts) {
     recordReview(db, piece, version, null, sender);
@@ -86,7 +88,7 @@ async function changedInGhost(iasp: Iasp, review: Review): Promise<string | null
   return null;
 }
 
-function reviewView(db: DB, piece: string, v: FullVersion, reviews: Review[], ghostDrafts: boolean, note: string): Html {
+function reviewView(db: DB, piece: string, v: FullVersion, reviews: Review[], waiting: Waiting[], ghostDrafts: boolean, note: string): Html {
   const state = stateOf(v.version, reviews);
   const latest = reviews.find((r) => r.version === v.version) ?? null;
   const approved = approvedVersion(reviews);
@@ -101,6 +103,11 @@ function reviewView(db: DB, piece: string, v: FullVersion, reviews: Review[], gh
   const compare = approved && approved !== v.version ? html`<p><a href="${address(piece, "changes", { version: v.version, from: approved })}">What changed since the approved version</a></p>` : null;
   const draft = latest?.ghost;
   return html`<p><strong>${state[0].toUpperCase() + state.slice(1)}.</strong> ${said[state]}</p>
+${
+  waiting.length > 0 &&
+  html`<form method="post"><p>The credit doesn't name every agent yet, because provenance-mcp couldn't be reached when they saved: ${waiting.map((w, i) => html`${i > 0 && ", "}${w.saved_by}, ${versionLink(db, piece, w.version)}`)}. The piece can be sent once it does.</p>
+<p><button name="do" value="credit">Record the credit</button> <span class="quiet">This makes a new version, with the same text.</span></p></form>`
+}
 ${latest?.note && html`<blockquote class="note">${latest.note}</blockquote>`}
 ${compare}
 ${
@@ -129,7 +136,7 @@ ${
 }
 
 /** `/pieces/<name>/review`; null for any other address. */
-export async function reviewPage(db: DB, { site, ghostDrafts }: Pick<Settings, "site" | "ghostDrafts">, person: string, iasp: Iasp, req: http.IncomingMessage, url: URL): Promise<Page | null> {
+export async function reviewPage(db: DB, { site, ghostDrafts }: Pick<Settings, "site" | "ghostDrafts">, person: string, iasp: Iasp, stamp: Stamp | null, req: http.IncomingMessage, url: URL): Promise<Page | null> {
   const piece = /^\/pieces\/([^/]+)\/review$/.exec(url.pathname)?.[1];
   if (!piece) return null;
   if (!PIECE_NAME.test(piece) || !currentVersion(db, piece)) return { status: 404, body: page(site, person, NOT_FOUND.title, NOT_FOUND.body) };
@@ -138,7 +145,7 @@ export async function reviewPage(db: DB, { site, ghostDrafts }: Pick<Settings, "
     const v = currentVersion(db, piece)!;
     const body = html`${heading(piece, v, v.version, "review")}
 ${trouble !== null && problem(trouble)}
-${reviewView(db, piece, v, listReviews(db, piece), ghostDrafts, note)}`;
+${reviewView(db, piece, v, listReviews(db, piece), waitingCredits(db, piece), ghostDrafts, note)}`;
     return { status, body: page(site, person, titleOf(v.source) ?? piece, body) };
   };
   if (req.method !== "POST") return answer(200, null);
@@ -149,6 +156,10 @@ ${reviewView(db, piece, v, listReviews(db, piece), ghostDrafts, note)}`;
   if (what === "send") {
     const trouble = await inTurn(piece, () => send(db, iasp, ghostDrafts, piece, sent.get("version") ?? "", (sent.get("post") ?? "").trim(), person));
     return trouble === null ? done : answer(409, trouble);
+  }
+  if (what === "credit") {
+    const trouble = await inTurn(piece, () => creditWaiting(db, stamp, piece, person));
+    return trouble === null ? done : answer(409, `The credit isn't recorded. ${trouble}`);
   }
   if (what !== "approve" && what !== "changes") return answer(400, "The form didn't say what to do.");
 

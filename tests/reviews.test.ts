@@ -36,7 +36,7 @@ const save = (request: SaveRequest, saver: typeof ana | typeof agent = agent) =>
   if (result.result !== "saved") throw new Error(result.result);
   return result.version;
 };
-const start = async (ghostDrafts: boolean) => (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, ghostDrafts }, async () => caller, iasp)));
+const start = async (ghostDrafts: boolean) => (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts }, async () => caller, iasp)));
 const ask = (method: string, path: string, body = "", headers: http.OutgoingHttpHeaders = {}) =>
   new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }>((resolve, reject) => {
     const req = http.request({ port, host: "127.0.0.1", method, path, headers }, async (res) => {
