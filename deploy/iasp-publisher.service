@@ -1,5 +1,5 @@
 [Unit]
-Description=iasp-publisher: essays or blog posts, from draft to Ghost
+Description=iasp-publisher: essays or blog posts, from draft to published
 After=network-online.target
 Wants=network-online.target
 

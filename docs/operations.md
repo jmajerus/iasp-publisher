@@ -13,10 +13,14 @@ The commands below need SSH to `authoring` on the container with a key, and pass
 
 1. `npm run deploy -- essay --provision` installs Node and SQLite, and makes the app's user and folders.
 2. Copy `.env.example` to `.env.essay` and fill it in. The database, host and port are the same on every container and don't need setting. Git ignores this file.
-   For agents to reach it, make a key with `openssl rand -hex 32` and set it as `PUBLISHER_AGENT_KEY`. The same key goes in iasp-mcp's settings for this site.
+   `PUBLISHER_ADMIN_KEY` is what you sign in with. For agents to reach the instance, set another key as `PUBLISHER_AGENT_KEY`; the same one goes in iasp-mcp's settings for this site. Make both with `openssl rand -hex 32`.
 3. `npm run deploy -- essay --settings` checks the settings and sends them.
 4. `npm run deploy -- essay` installs the first release.
-5. In Cloudflare, point a public hostname at port 8000 of the container, behind an Access application. Leave sign-in for MCP clients off there: the address is for people. Without it, only `/health` and the API for agents answer.
+5. Open `http://iasp-essay.localdomain:8000` and sign in with the key.
+
+An instance is for the local network only. It needs no public address, and refuses whatever comes through Cloudflare.
+
+To sign every browser out, change `PUBLISHER_ADMIN_KEY` and send the settings again.
 
 ## Deploying
 

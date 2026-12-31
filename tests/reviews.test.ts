@@ -7,7 +7,7 @@ import { type Iasp, iaspAt } from "../src/iasp.js";
 import { currentVersion, type SaveRequest, savePiece } from "../src/pieces.js";
 import { approvedVersion, decide, type GhostDraft, listReviews, recordReview, stateOf } from "../src/reviews.js";
 import { createServer } from "../src/server.js";
-import type { Caller } from "../src/sign-in.js";
+import { signedInAs } from "./signed-in.js";
 
 const KEY = "k".repeat(64);
 const SHA = "a".repeat(64);
@@ -29,14 +29,14 @@ const listen = async (server: http.Server) => {
 
 let db: DB;
 let port: number;
-let caller: Caller;
+let person: string | null;
 const iasp = { preview: vi.fn<Iasp["preview"]>(), compare: vi.fn<Iasp["compare"]>(), element: vi.fn<Iasp["element"]>(), saveDraft: vi.fn<Iasp["saveDraft"]>(), post: vi.fn<Iasp["post"]>() };
 const save = (request: SaveRequest, saver: typeof ana | typeof agent = agent) => {
   const result = savePiece(db, "tides", request, saver, ["catalogue"]);
   if (result.result !== "saved") throw new Error(result.result);
   return result.version;
 };
-const start = async (ghostDrafts: boolean) => (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts }, async () => caller, iasp)));
+const start = async (ghostDrafts: boolean) => (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts }, signedInAs(() => person), iasp)));
 const ask = (method: string, path: string, body = "", headers: http.OutgoingHttpHeaders = {}) =>
   new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }>((resolve, reject) => {
     const req = http.request({ port, host: "127.0.0.1", method, path, headers }, async (res) => {
@@ -54,7 +54,7 @@ const state = () => stateOf(currentVersion(db, "tides")!.version, listReviews(db
 let first: string;
 beforeEach(async () => {
   db = openDb(":memory:");
-  caller = { kind: "person", name: "Ana", email: "ana@example.org" };
+  person = "Ana";
   for (const f of Object.values(iasp)) f.mockReset().mockResolvedValue({ problem: "iasp-mcp can't be reached right now." });
   iasp.saveDraft.mockResolvedValue({ answer: DRAFT });
   iasp.post.mockResolvedValue({ answer: { status: "draft", body_sha256: SHA } });
@@ -175,9 +175,9 @@ describe("a review", () => {
     await send({ do: "send", version: first });
     const attempts: Record<string, string>[] = [{ do: "send", version: first }, { do: "approve", review: latest() }];
     for (const fields of attempts) expect((await send(fields, "cross-site")).status).toBe(403);
-    caller = { kind: "agent", for: "Ana", client: "claude.ai" };
-    for (const fields of attempts) expect((await send(fields)).status).toBe(403);
-    expect((await ask("GET", PAGE)).status).toBe(403);
+    person = null;
+    for (const fields of attempts) expect((await send(fields)).status).toBe(401);
+    expect((await ask("GET", PAGE)).status).toBe(401);
     for (const path of ["pieces/tides/review", "pieces/tides/approve"]) {
       expect((await ask("POST", `/api/agent/${path}`, "{}", { authorization: `Bearer ${KEY}`, "content-type": "application/json" })).status).toBe(404);
     }

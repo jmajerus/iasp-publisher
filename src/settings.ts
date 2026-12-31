@@ -5,10 +5,10 @@ export interface Settings {
   database: string;
   host: string;
   port: number;
-  /** The Cloudflare Access team's address, whose keys sign every sign-in. */
-  accessTeam: string;
-  /** Who may use this instance: the name to record on what they save, by the address they sign in with. */
-  people: Map<string, string>;
+  /** What a person signs in with. */
+  adminKey: string;
+  /** The person's name, for what they save and for crediting them. */
+  authorName: string;
   /** The key iasp-mcp shows when it passes on an agent's call; null when agents can't reach this instance. */
   agentKey: string | null;
   /** The kinds of thing that a piece can be for, such as `catalogue`. Empty when pieces are for nothing, as on a blog. */
@@ -37,28 +37,15 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   const port = Number(value("PUBLISHER_PORT") || 8000);
   if (!Number.isInteger(port) || port < 0 || port > 65535) problems.push("PUBLISHER_PORT: not a port number.");
 
-  let accessTeam = "";
-  try {
-    const url = new URL(value("ACCESS_TEAM_DOMAIN"));
-    if (url.protocol !== "https:" || url.href !== `${url.origin}/`) throw new Error();
-    accessTeam = url.origin;
-  } catch {
-    problems.push("ACCESS_TEAM_DOMAIN: give the Cloudflare Access team's address, such as 'https://your-team.cloudflareaccess.com'.");
-  }
-
-  const people = new Map<string, string>();
-  for (const entry of value("PUBLISHER_PEOPLE").split(",").map((e) => e.trim()).filter(Boolean)) {
-    const [, name, email] = /^([^<>]*[^<>\s])\s*<([^<>\s@]+@[^<>\s@]+)>$/.exec(entry) ?? [];
-    if (!email) problems.push(`PUBLISHER_PEOPLE: '${entry}' is not in the form 'Name <address>'.`);
-    else if (people.has(email.toLowerCase())) problems.push(`PUBLISHER_PEOPLE: '${email}' is listed twice.`);
-    else people.set(email.toLowerCase(), name);
-  }
-  if (!people.size && !problems.some((p) => p.startsWith("PUBLISHER_PEOPLE"))) {
-    problems.push("PUBLISHER_PEOPLE: list who may sign in, as 'Name <address>', with commas between them.");
-  }
+  const isKey = (text: string) => /^[\w-]{32,}$/.test(text);
+  const adminKey = value("PUBLISHER_ADMIN_KEY");
+  if (!isKey(adminKey)) problems.push("PUBLISHER_ADMIN_KEY: use 32 letters and digits or more, such as from 'openssl rand -hex 32'.");
+  const authorName = value("PUBLISHER_AUTHOR_NAME");
+  if (!authorName) problems.push("PUBLISHER_AUTHOR_NAME: give your name, for what you save and for crediting you.");
 
   const agentKey = value("PUBLISHER_AGENT_KEY") || null;
-  if (agentKey && !/^[\w-]{32,}$/.test(agentKey)) problems.push("PUBLISHER_AGENT_KEY: use 32 letters and digits or more, such as from 'openssl rand -hex 32'.");
+  if (agentKey && !isKey(agentKey)) problems.push("PUBLISHER_AGENT_KEY: use 32 letters and digits or more, such as from 'openssl rand -hex 32'.");
+  if (agentKey && agentKey === adminKey) problems.push("PUBLISHER_AGENT_KEY: use another key than PUBLISHER_ADMIN_KEY, or agents could act as you.");
 
   const targets = [...new Set(value("PUBLISHER_TARGETS").split(",").map((t) => t.trim()).filter(Boolean))];
   if (targets.some((t) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t))) problems.push("PUBLISHER_TARGETS: list what pieces can be for in lowercase letters, digits and hyphens, such as 'catalogue,puzzle'.");
@@ -83,5 +70,5 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   if (drafts === "on" && !value("IASP_MCP_URL")) problems.push("GHOST_DRAFTS: iasp-mcp makes the drafts, so this needs IASP_MCP_URL.");
 
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, accessTeam, people, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on" };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on" };
 }

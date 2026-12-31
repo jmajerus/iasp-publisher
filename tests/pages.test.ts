@@ -6,7 +6,7 @@ import { type DB, openDb } from "../src/db.js";
 import { type Iasp, iaspAt } from "../src/iasp.js";
 import { type SaveRequest, savePiece } from "../src/pieces.js";
 import { createServer } from "../src/server.js";
-import type { Caller } from "../src/sign-in.js";
+import { signedInAs } from "./signed-in.js";
 
 const ana = { name: "Ana", kind: "person" } as const;
 const agent = { name: "agent through claude.ai", kind: "agent" } as const;
@@ -23,7 +23,7 @@ afterEach(() => vi.restoreAllMocks());
 
 let db: DB;
 let base: string;
-let caller: Caller;
+let person: string | null;
 const iasp = {
   preview: vi.fn<Iasp["preview"]>(),
   compare: vi.fn<Iasp["compare"]>(),
@@ -45,9 +45,9 @@ const read = (text: string) => text.replace(/&#(\d+);/g, (_, code) => String.fro
 
 beforeEach(async () => {
   db = openDb(":memory:");
-  caller = { kind: "person", name: "Ana", email: "ana@example.org" };
+  person = "Ana";
   for (const f of Object.values(iasp)) f.mockReset().mockResolvedValue({ problem: "iasp-mcp can't be reached right now." });
-  base = await listen(createServer(db, { site: "essay", agentKey: null, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => caller, iasp));
+  base = await listen(createServer(db, { site: "essay", agentKey: null, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => person), iasp));
 });
 
 describe("the list", () => {
@@ -104,8 +104,8 @@ describe("a piece", () => {
   it("is shown to people only, and changed by none of these pages", async () => {
     save("tides", { base_version: null, source: "x" });
     for (const path of ["/pieces/tides", "/pieces/tides/preview", "/elements/iasp-editor.js"]) expect((await get(path, { method: "POST" })).status, path).toBe(405);
-    caller = { kind: "agent", for: "Ana", client: "claude.ai" };
-    for (const path of ["/", "/pieces/tides", "/pieces/none", "/elements/iasp-editor.js"]) expect((await get(path)).status, path).toBe(403);
+    person = null;
+    for (const path of ["/", "/pieces/tides", "/pieces/none", "/elements/iasp-editor.js"]) expect((await get(path)).status, path).toBe(401);
     expect(iasp.element).not.toHaveBeenCalled();
   });
 });

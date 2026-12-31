@@ -1,12 +1,12 @@
 import { openDb } from "./db.js";
 import { createServer } from "./server.js";
 import { readSettings, SettingsError } from "./settings.js";
-import { accessSignIn } from "./sign-in.js";
+import { keySignIn } from "./sign-in.js";
 
 try {
   const settings = readSettings(process.env);
   const db = openDb(settings.database);
-  const server = createServer(db, settings, accessSignIn(settings));
+  const server = createServer(db, settings, keySignIn(settings));
   server.on("error", (error) => {
     console.error(`${settings.site} can't listen on ${settings.host}:${settings.port}: ${error.message}`);
     db.close();

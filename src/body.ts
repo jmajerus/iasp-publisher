@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import type http from "node:http";
 
 export class BadRequest extends Error {
@@ -8,6 +9,10 @@ export class BadRequest extends Error {
     super(message);
   }
 }
+
+const digest = (text: string) => createHash("sha256").update(text).digest();
+/** Compares a secret, in a time that tells nothing about it. */
+export const sameText = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
 /** A request's body as text, when it is of the one type that is expected. */
 export async function readBody(req: http.IncomingMessage, type: string, limit: number): Promise<string> {
@@ -28,8 +33,11 @@ export async function readBody(req: http.IncomingMessage, type: string, limit: n
   }
 }
 
+/** Browsers send Sec-Fetch-Site over HTTPS and to localhost only. On the local network, over plain HTTP, there is Origin. */
 const fromHere = (req: http.IncomingMessage) => {
-  if (req.headers["sec-fetch-site"] !== "same-origin") throw new BadRequest("Send this from the site's own form, in an up-to-date browser.", 403);
+  const { "sec-fetch-site": from, origin = "", host } = req.headers;
+  const here = from === undefined ? URL.canParse(origin) && new URL(origin).host === host : from === "same-origin";
+  if (!here) throw new BadRequest("Send this from the site's own form, in an up-to-date browser.", 403);
 };
 
 /**

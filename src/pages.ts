@@ -14,6 +14,8 @@ export interface Page {
   location?: string;
   /** For `cache-control`, when a page may be kept. */
   cache?: string;
+  /** For `set-cookie`. */
+  cookie?: string;
 }
 
 const PER_PAGE = 50;
@@ -48,7 +50,8 @@ const STYLE = new Html(`
   provenance-editor:not(:defined) ~ p, provenance-editor:defined .unloaded { display: none; }
 `);
 
-export function page(site: string, person: string, title: string, body: Html, script: string | null = null): string {
+/** `person` is null on the page for signing in. */
+export function page(site: string, person: string | null, title: string, body: Html, script: string | null = null): string {
   return html`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -59,7 +62,7 @@ export function page(site: string, person: string, title: string, body: Html, sc
 ${script && html`<script type="module" src="${script}"></script>`}
 </head>
 <body>
-<header><a href="/">${site}</a><span>Signed in as ${person}.</span></header>
+<header><a href="/">${site}</a>${person && html`<form method="post" action="/sign-out">Signed in as ${person}. <button>Sign out</button></form>`}</header>
 <main>
 ${body}
 </main>

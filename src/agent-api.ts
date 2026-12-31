@@ -1,7 +1,6 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import type http from "node:http";
 import { z } from "zod";
-import { BadRequest, readBody } from "./body.js";
+import { BadRequest, readBody, sameText } from "./body.js";
 import { CLIENT, saveForAgent } from "./crediting.js";
 import type { DB } from "./db.js";
 import { approvedVersion, listReviews, requestedChanges, stateOf } from "./reviews.js";
@@ -60,10 +59,7 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown): T {
   throw new BadRequest(`${path.length ? `${path.join(".")}: ` : ""}${message}`);
 }
 
-const digest = (text: string) => createHash("sha256").update(text).digest();
-const hasKey = (req: http.IncomingMessage, key: string) => timingSafeEqual(digest(req.headers.authorization ?? ""), digest(`Bearer ${key}`));
-/** Came through Cloudflare. iasp-mcp calls over the local network, so nothing that did is from it. */
-const fromOutside = (req: http.IncomingMessage) => ["cf-ray", "cf-connecting-ip", "cdn-loop", "cf-visitor", "cf-access-jwt-assertion"].some((h) => h in req.headers);
+const hasKey = (req: http.IncomingMessage, key: string) => sameText(req.headers.authorization ?? "", `Bearer ${key}`);
 
 async function readJson(req: http.IncomingMessage): Promise<unknown> {
   const text = await readBody(req, "application/json", MAX_BODY);
@@ -78,7 +74,7 @@ const SAVE_STATUS = { saved: 201, unchanged: 200, stale: 409, "bad-changes": 422
 
 export async function answerAgent(db: DB, { site, agentKey: key, targets }: Pick<Settings, "site" | "agentKey" | "targets">, provenance: Provenance | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
   // One answer for every reason, so that it helps nobody who is guessing.
-  if (!key || fromOutside(req) || !hasKey(req, key)) return refusal(401, "This address is for iasp-mcp, with this site's key.");
+  if (!key || !hasKey(req, key)) return refusal(401, "This address is for iasp-mcp, with this site's key.");
   const address = /^pieces(?:\/([^/]+)(\/versions)?)?$/.exec(url.pathname.slice(AGENT_API.length));
   if (!address) return refusal(404, "There is nothing at this address.");
   const [, name, versionsOnly] = address;

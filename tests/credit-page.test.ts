@@ -7,7 +7,7 @@ import { currentVersion, savePiece } from "../src/pieces.js";
 import { type Provenance, provenanceAt } from "../src/provenance.js";
 import { iaspAt } from "../src/iasp.js";
 import { createServer } from "../src/server.js";
-import type { Caller } from "../src/sign-in.js";
+import { signedInAs } from "./signed-in.js";
 
 const servers: http.Server[] = [];
 afterAll(() => servers.forEach((s) => (s.closeAllConnections(), s.close())));
@@ -26,10 +26,10 @@ const provenance = { stamp: vi.fn<Provenance["stamp"]>(), edit: vi.fn<Provenance
 
 let db: DB;
 let base: string;
-let caller: Caller;
+let person: string | null;
 let first: string;
 const start = async (by: Provenance | null) =>
-  (base = await listen(createServer(db, { site: "essay", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => caller, iaspAt(null), by)));
+  (base = await listen(createServer(db, { site: "essay", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => person), iaspAt(null), by)));
 const ask = async (path: string, init: RequestInit = {}) => {
   const res = await fetch(base + path, { redirect: "manual", ...init });
   return { status: res.status, headers: res.headers, text: (await res.text()).replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code))) };
@@ -44,7 +44,7 @@ const now = () => currentVersion(db, "tides")!;
 
 beforeEach(async () => {
   db = openDb(":memory:");
-  caller = { kind: "person", name: "Ana", email: "ana@example.org" };
+  person = "Ana";
   for (const f of Object.values(provenance)) f.mockReset();
   provenance.edit.mockResolvedValue({ status: 200, body: { provenance: WITH_ANA, changed: true, view: {} } });
   provenance.element.mockResolvedValue("export {};");
@@ -135,8 +135,8 @@ describe("the credit page", () => {
 
   it("is for people, from this site's own form", async () => {
     expect((await save(JSON.stringify(FIELDS), first, "cross-site")).status).toBe(403);
-    caller = { kind: "agent", for: "Ana", client: "claude.ai" };
-    for (const got of [await save(JSON.stringify(FIELDS)), await preview("{}"), await ask(PAGE), await ask("/elements/provenance-editor.js")]) expect(got.status).toBe(403);
+    person = null;
+    for (const got of [await save(JSON.stringify(FIELDS)), await preview("{}"), await ask(PAGE), await ask("/elements/provenance-editor.js")]) expect(got.status).toBe(401);
     expect(provenance.edit).not.toHaveBeenCalled();
     expect(now().number).toBe(1);
   });
