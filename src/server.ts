@@ -6,11 +6,11 @@ import { type DB, schemaVersion } from "./db.js";
 import { BadRequest } from "./body.js";
 import { editingPage } from "./editing.js";
 import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
-import { readingPage } from "./pages.js";
+import { type Page, readingPage } from "./pages.js";
 import { type Provenance, PROVENANCE_ELEMENT_PATH, provenanceAt } from "./provenance.js";
 import { reviewPage } from "./reviewing.js";
 import type { Settings } from "./settings.js";
-import { type SignIn, SignInError } from "./sign-in.js";
+import { type SignIn, signInFirst, signInPage } from "./sign-in.js";
 
 /** What tools/deploy.mjs wrote about this release; null when run from a checkout. */
 export interface Release {
@@ -43,6 +43,9 @@ function send(req: http.IncomingMessage, res: http.ServerResponse, status: numbe
 const sendJson = (req: http.IncomingMessage, res: http.ServerResponse, status: number, body: unknown, headers?: Record<string, string>) =>
   send(req, res, status, "json", JSON.stringify(body), headers);
 
+/** Came through Cloudflare. Nothing that belongs here does. */
+const fromOutside = (req: http.IncomingMessage) => ["cf-ray", "cf-connecting-ip", "cdn-loop", "cf-visitor", "cf-access-jwt-assertion"].some((h) => h in req.headers);
+
 /** What a deploy or a monitor asks. It answers anyone who reaches the port, so it says nothing of what is stored. */
 function health(db: DB, site: string): { status: number; body: object } {
   try {
@@ -61,6 +64,7 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     if (!URL.canParse(target, "http://localhost")) return sendJson(req, res, 400, { error: "The address can't be read." });
     const url = new URL(target, "http://localhost");
     const path = url.pathname;
+    if (fromOutside(req)) return sendJson(req, res, 403, { error: "This app is for the local network only." });
     const reading = req.method === "GET" || req.method === "HEAD";
     const wrongMethod = () => sendJson(req, res, 405, { error: "Use GET." }, { allow: "GET, HEAD" });
 
@@ -75,18 +79,22 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
       return sendJson(req, res, status, body);
     }
 
+    const sendPage = (page: Page) =>
+      send(req, res, page.status, "html", page.body, { ...(page.location && { location: page.location }), ...(page.cache && { "cache-control": page.cache }), ...(page.cookie && { "set-cookie": page.cookie }) });
+    const signing = await signInPage(site, signIn, req, url);
+    if (signing) return sendPage(signing);
     // Everything below needs a sign-in, and whether an address exists isn't said without one.
-    const caller = await signIn(req);
-    if (caller.kind !== "person") return sendJson(req, res, 403, { error: "The pages are for people. Agents use the MCP tools." });
+    const person = signIn.person(req);
+    if (!person) return sendPage(signInFirst(site, req, url));
     if (reading || req.method === "POST") {
       const form =
-        (await editingPage(db, settings, caller.name, iasp, req, url)) ??
-        (await creditPage(db, settings, caller.name, provenance, req, url)) ??
-        (await reviewPage(db, settings, caller.name, iasp, provenance, req, url));
-      if (form) return send(req, res, form.status, "html", form.body, { ...(form.location && { location: form.location }), ...(form.cache && { "cache-control": form.cache }) });
+        (await editingPage(db, settings, person, iasp, req, url)) ??
+        (await creditPage(db, settings, person, provenance, req, url)) ??
+        (await reviewPage(db, settings, person, iasp, provenance, req, url));
+      if (form) return sendPage(form);
     }
     if (path === CREDIT_PREVIEW_PATH && req.method === "POST") {
-      const { status, body } = await creditPreview(provenance, caller.name, req);
+      const { status, body } = await creditPreview(provenance, person, req);
       return sendJson(req, res, status, body);
     }
     if (!reading) return wrongMethod();
@@ -98,13 +106,12 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
       const got = await iasp.element();
       return "answer" in got ? send(req, res, 200, "script", got.answer) : sendJson(req, res, 502, { error: got.problem });
     }
-    const { status, body } = await readingPage(db, site, caller.name, iasp, url);
-    send(req, res, status, "html", body);
+    sendPage(await readingPage(db, site, person, iasp, url));
   };
 
   return http.createServer({ requestTimeout: 30_000 }, (req, res) => {
     answer(req, res).catch((error: unknown) => {
-      const refused = error instanceof SignInError || error instanceof BadRequest;
+      const refused = error instanceof BadRequest;
       if (!refused) console.error(error);
       if (res.headersSent) return void res.destroy();
       if (refused) sendJson(req, res, error.status, { error: error.message });

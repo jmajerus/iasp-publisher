@@ -6,19 +6,16 @@ import { type DB, openDb } from "../src/db.js";
 import { currentVersion, listVersions, MAX_SOURCE, savePiece } from "../src/pieces.js";
 import { createServer } from "../src/server.js";
 import { readSettings } from "../src/settings.js";
-import { SignInError } from "../src/sign-in.js";
+import { signedInAs } from "./signed-in.js";
 import { titleOf } from "../src/title.js";
 
 const KEY = "k".repeat(64);
-const refuse = async () => {
-  throw new SignInError(401, "Sign in.");
-};
 const servers: http.Server[] = [];
 let db: DB;
 let port: number;
 
 async function start(agentKey: string | null, targets = ["catalogue", "puzzle"]) {
-  const server = createServer(db, { site: "essay", agentKey, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, refuse).listen(0, "127.0.0.1");
+  const server = createServer(db, { site: "essay", agentKey, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => null)).listen(0, "127.0.0.1");
   servers.push(server);
   await once(server, "listening");
   return (server.address() as AddressInfo).port;
@@ -48,9 +45,6 @@ describe("who may call", () => {
       await call("GET", "nothing-here", undefined, { authorization: "" }),
       await call("GET", "pieces", undefined, {}, await start(null)),
       await call("GET", "pieces", undefined, { authorization: "Bearer null" }, await start(null)),
-      // Through the public address, even with the key.
-      await call("GET", "pieces", undefined, { "cf-ray": "1" }),
-      await call("GET", "pieces", undefined, { "cf-connecting-ip": "203.0.113.1" }),
     ];
     expect(new Set(answers.map((a) => JSON.stringify(a))).size).toBe(1);
     expect(answers[0].status).toBe(401);
@@ -69,7 +63,7 @@ describe("who may call", () => {
   });
 
   it("takes only a long key from the settings", () => {
-    const env = { PUBLISHER_SITE: "essay", PUBLISHER_DB: ":memory:", ACCESS_TEAM_DOMAIN: "https://team.example", PUBLISHER_PEOPLE: "Ana <ana@example.org>" };
+    const env = { PUBLISHER_SITE: "essay", PUBLISHER_DB: ":memory:", PUBLISHER_ADMIN_KEY: "a".repeat(32), PUBLISHER_AUTHOR_NAME: "Ana" };
     expect(readSettings(env).agentKey).toBeNull();
     expect(readSettings({ ...env, PUBLISHER_AGENT_KEY: KEY }).agentKey).toBe(KEY);
     let message = "";

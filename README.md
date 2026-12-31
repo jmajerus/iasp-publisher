@@ -1,10 +1,10 @@
 # iasp-publisher
 
-Keeps essays or blog posts written in [IASP](https://github.com/jmajerus/iasp) Markdown, and takes them through review to a Ghost site. AI agents and people write; only a person approves and publishes.
+Keeps essays or blog posts written in [IASP](https://github.com/jmajerus/iasp) Markdown, and takes them through review to where they are published. AI agents and people write; only a person approves and publishes.
 
-**Status:** just started. Storage, sign-in and the API for agents work. There are no pages for pieces yet.
+**Status:** in progress. Pieces can be written, credited and approved. The only place it can send one so far is a Ghost draft, and it doesn't publish yet.
 
-The design is in [iasp-mcp](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-and-resolved-document.md#essays-and-blog-posts-the-publishing-app). Each Ghost site has its own instance of this app, in its own container, with its own settings and SQLite database. Checking, previewing and comparing are done by iasp-mcp, which stores no documents.
+The design is in [iasp-mcp](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-and-resolved-document.md#essays-and-blog-posts-the-publishing-app). Each site has its own instance of this app, in its own container, with its own settings and SQLite database. Checking, previewing and comparing are done by iasp-mcp, which stores no documents.
 
 ## Storage
 
@@ -31,15 +31,16 @@ A change to the database is a new entry at the end of `MIGRATIONS` in [`src/db.t
 
 ## Signing in
 
-The pages need a sign-in through Cloudflare Access. [`src/sign-in.ts`](src/sign-in.ts) checks the token that Access signs, and that the person is listed in `PUBLISHER_PEOPLE`.
+The app is for the local network, like Concept Clusters' admin. What it publishes is public; the app isn't, and it refuses whatever comes through Cloudflare.
 
-- **An agent isn't its owner.** An agent signs in through a person's account, but Access marks a token that an MCP client got with an `oauth` claim. A token with that claim is an agent's, and can never do what only a person may.
-- **The LAN is no sign-in.** The other services on this network trust it. Here that would let any program on it approve and publish.
-- **What this can't tell apart:** a program that uses a person's own browser session, or a token that `cloudflared access login` got for them, looks like that person.
+You sign in once in each browser, with the site's key (`PUBLISHER_ADMIN_KEY`). A cookie keeps you signed in for a year, or until you sign out or the key changes. What you save is recorded under `PUBLISHER_AUTHOR_NAME`. See [`src/sign-in.ts`](src/sign-in.ts).
+
+- **Being on the network is no sign-in.** The other services there trust it. Here that would let any program on it approve and publish.
+- **Agents have another key**, which opens only [their API](#agents). The two can't be the same.
+- **What this can't tell apart:** a program that can read your key, or uses your browser, looks like you.
+- **The key and the cookie cross the network unencrypted**, so use the app only on a network you trust.
 
 ## Pages
-
-People read and write pieces at the site's public address:
 
 | Page | What it shows |
 |---|---|
@@ -55,7 +56,7 @@ The three for reading a piece take `?version=` for an earlier version.
 
 - **A failed save keeps the text.** If someone else saved first, nothing is stored: the form comes back with the person's text, and shows what saving it would change in the new version.
 - **Line endings stay as they were.** Browsers change them all, so the app puts them back. Only a source that mixes both kinds comes out with one.
-- **Only this site's own form can save.** The browser says which site a request came from (`Sec-Fetch-Site`), and any other is refused.
+- **Only this site's own form can save.** The browser says which site a request came from (`Origin`, or `Sec-Fetch-Site` where it sends that), and any other is refused.
 - **iasp-mcp does the checking, rendering and comparing**, through its [endpoints for editors](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-api.md). `IASP_MCP_URL` is its address. Without an answer from it, the pages still show the sources.
 - **The preview is incomplete.** Saved quotes, library records, images and the credit line aren't fetched for it yet, so quotes show as unchecked and citations as unresolved.
 - **A source is never trusted.** The pages show it as text. The preview is in a sandboxed frame that runs no scripts and loads nothing.
@@ -65,7 +66,7 @@ The three for reading a piece take `?version=` for an earlier version.
 The credit page shows [provenance-mcp's `<provenance-editor>`](https://github.com/jmajerus/provenance-mcp/blob/main/docs/DESIGN.md#editor-element), the web component that Concept Clusters uses too. With it a person says what their own part was, names an AI that couldn't be recognised, sets its model, adds or removes contributors, and records who reviewed the piece.
 
 - **The rules are provenance-mcp's.** This app passes on the component's script and its questions, so the browser talks only to this app, and there is no copy to fall behind.
-- **"You" is who is signed in**, by the name in `PUBLISHER_PEOPLE`. The browser never says who that is.
+- **"You" is who is signed in**, by the name in `PUBLISHER_AUTHOR_NAME`. The browser never says who that is.
 - **Saving makes a new version**, which has to be reviewed like any other. The changes are made to the credit stored here, not to the copy the browser had. If someone changed the credit meanwhile, nothing is saved.
 - **The byline shown is the one iasp-mcp prints.**
 - **While provenance-mcp is down**, the page shows the credit as it is, and it can't be changed.
@@ -95,7 +96,6 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 - **Every save is recorded as an agent's.** The API has no way to approve or publish, and must never get one. An agent can read where a piece stands (`review`). `changes_requested` holds what a person last asked for, and of which version, until a version is approved.
 - **An agent can't say who is credited.** Agents can read the credit. The app adds them to it, as below.
 - **The key crosses the network in every request.** Over `http://`, use it only on a network you trust, as with the other services here; anywhere else, put HTTPS in front.
-- **It refuses anything that came through Cloudflare**, even with the key.
 - A save answers 201 (saved), 200 (unchanged), 409 (the piece has moved on; the answer has its current source and details) or 422 (the changes don't fit). A source can have 500,000 characters.
 
 ### Crediting them

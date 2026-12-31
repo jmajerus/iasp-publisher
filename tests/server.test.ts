@@ -5,57 +5,40 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyGetKey, SignJWT } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type DB, openDb, SCHEMA_VERSION } from "../src/db.js";
 import { createServer } from "../src/server.js";
 import { readSettings } from "../src/settings.js";
-import { accessSignIn, callerOf } from "../src/sign-in.js";
+import { keySignIn } from "../src/sign-in.js";
+import { signedInAs } from "./signed-in.js";
 
-const TEAM = "https://team.example";
-const ENV = {
-  PUBLISHER_SITE: "essays",
-  PUBLISHER_DB: ":memory:",
-  ACCESS_TEAM_DOMAIN: TEAM,
-  PUBLISHER_PEOPLE: "Ana Example <ana@example.org>",
-};
-const people = new Map([["ana@example.org", "Ana <b>"]]);
+const ADMIN_KEY = "a".repeat(64);
+const AGENT_KEY = "k".repeat(64);
+const ENV = { PUBLISHER_SITE: "essays", PUBLISHER_DB: ":memory:", PUBLISHER_ADMIN_KEY: ADMIN_KEY, PUBLISHER_AUTHOR_NAME: "Ana Example" };
+const who = { site: "essays", adminKey: ADMIN_KEY, authorName: "Ana <b>" };
 
-let signing: CryptoKey;
-let keys: JWTVerifyGetKey;
 let server: http.Server;
 let base: string;
 let db: DB;
-
-/** A token as Access makes one. `claims` with undefined take a claim out. */
-const token = (claims: Record<string, unknown> = {}, { issuer = TEAM, key = signing, expires = "1h" as string | number } = {}) => {
-  const all: Record<string, unknown> = { sub: "subject", email: "ana@example.org", type: "app", ...claims };
-  return new SignJWT(Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)))
-    .setProtectedHeader({ alg: "RS256", kid: "one" })
-    .setIssuer(issuer)
-    .setAudience("any-application")
-    .setIssuedAt()
-    .setExpirationTime(expires)
-    .sign(key);
-};
-const OAUTH = { client_id: "x", client_redirect_uri: "https://claude.ai/api/mcp/auth_callback" };
 
 const listen = async (s: http.Server) => {
   s.listen(0, "127.0.0.1");
   await once(s, "listening");
   return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 };
-const get = async (path: string, assertion?: string, init: RequestInit = {}) => {
-  const res = await fetch(base + path, { ...init, headers: assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion } });
+const ask = async (path: string, headers: Record<string, string> = {}, init: RequestInit = {}) => {
+  const res = await fetch(base + path, { redirect: "manual", ...init, headers });
   return { status: res.status, headers: res.headers, text: await res.text() };
 };
+/** Sends a form as a browser does over plain HTTP, where it gives no Sec-Fetch-Site. */
+const post = (path: string, fields: Record<string, string> = {}, headers: Record<string, string> = {}) =>
+  ask(path, { origin: base, ...headers }, { method: "POST", body: new URLSearchParams(fields) });
+const cookieOf = (key: string, settings = who) => keySignIn(settings).cookie(key)?.split(";")[0] ?? "";
+const signedIn = { cookie: cookieOf(ADMIN_KEY) };
 
 beforeAll(async () => {
-  const pair = await generateKeyPair("RS256");
-  signing = pair.privateKey;
-  keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), alg: "RS256", kid: "one" }] });
   db = openDb(":memory:");
-  server = createServer(db, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, accessSignIn({ accessTeam: TEAM, people }, keys));
+  server = createServer(db, { site: "essays", agentKey: AGENT_KEY, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, keySignIn(who));
   base = await listen(server);
 });
 afterAll(() => {
@@ -65,74 +48,104 @@ afterAll(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("signing in", () => {
-  it("lets a listed person in from a browser, by the name on the list", async () => {
-    const page = await get("/", await token({ email: "Ana@Example.org" }));
+  it("takes the site's key once, and then the cookie", async () => {
+    const asked = await ask("/pieces/tides?version=1-a");
+    expect(asked.status).toBe(401);
+    expect(asked.text).toContain('name="next" value="/pieces/tides?version=1-a"');
+    const got = await post("/sign-in", { key: ` ${ADMIN_KEY}\n`, next: "/pieces/tides?version=1-a" });
+    expect([got.status, got.headers.get("location")]).toEqual([303, "/pieces/tides?version=1-a"]);
+    const cookie = got.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^publisher_session=\d+\.[0-9a-f]{64}; Max-Age=31536000; Path=\/; HttpOnly; SameSite=Lax$/);
+    expect(cookie).not.toContain(ADMIN_KEY);
+
+    const page = await ask("/", { cookie: `other=1; ${cookie.split(";")[0]}` });
     expect(page.status).toBe(200);
     expect(page.text).toContain("Signed in as Ana &#60;b&#62;.");
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect((await ask("/sign-in", signedIn)).headers.get("location")).toBe("/");
+    const out = await post("/sign-out", {}, signedIn);
+    expect([out.status, out.headers.get("set-cookie")]).toEqual([303, expect.stringContaining("publisher_session=; Max-Age=0;")]);
   });
 
-  it("never takes an agent for the person it works for", async () => {
-    for (const oauth of [OAUTH, {}, null, "odd"]) expect((await get("/", await token({ oauth }))).status, JSON.stringify(oauth)).toBe(403);
-    expect(callerOf({ email: "ana@example.org", oauth: OAUTH }, people)).toEqual({ kind: "agent", for: "Ana <b>", client: "claude.ai" });
-    expect(callerOf({ email: "ana@example.org", oauth: { client_redirect_uri: "not an address" } }, people)).toMatchObject({ kind: "agent", client: null });
+  it("gives nothing away without it, on the local network too", async () => {
+    const pages = [await ask("/"), await ask("/no-such-page"), await ask("/pieces/tides"), await ask("/elements/provenance-editor.js")];
+    expect(new Set(pages.map((p) => p.text.replace(/name="next" value="[^"]*"/, ""))).size).toBe(1);
+    expect(new Set(pages.map((p) => p.status))).toEqual(new Set([401]));
+    expect((await ask("/no-such-page", signedIn)).status).toBe(404);
   });
 
-  it("needs a sign-in on the LAN too, and gives nothing away without one", async () => {
-    for (const path of ["/", "/no-such-page"]) expect((await get(path)).status).toBe(401);
-    expect((await get("/no-such-page", await token())).status).toBe(404);
-  });
-
-  it("refuses a token that is wrong in any way", async () => {
-    const other = (await generateKeyPair("RS256")).privateKey;
-    const [head, , signature] = (await token()).split(".");
-    const forged = [head, Buffer.from(JSON.stringify({ iss: TEAM, sub: "x", email: "ana@example.org", iat: 1, exp: 9e9 })).toString("base64url"), signature].join(".");
-    const unsigned = `${Buffer.from('{"alg":"none"}').toString("base64url")}.${forged.split(".")[1]}.`;
-    const bad = {
-      empty: "",
-      garbage: "x.y.z",
-      forged,
-      unsigned,
-      "another team's": await token({}, { issuer: "https://other.example" }),
-      "another key's": await token({}, { key: other }),
-      expired: await token({}, { expires: Math.floor(Date.now() / 1000) - 60 }),
-      "without a subject": await token({ sub: undefined }),
-      "a stranger's": await token({ email: "ben@example.org" }),
-      "a service's": await token({ email: undefined, common_name: "service.access" }),
-    };
-    for (const [name, assertion] of Object.entries(bad)) expect((await get("/", assertion)).status, name).toBe(403);
-  });
-
-  it("says so when the keys can't be fetched, instead of calling the sign-in wrong", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const down = http.createServer((_, res) => void res.writeHead(500).end());
-    const broken = { "no answer": "http://127.0.0.1:1", "an error": await listen(down) };
-    const { createRemoteJWKSet } = await import("jose");
-    for (const [name, address] of Object.entries(broken)) {
-      const signIn = accessSignIn({ accessTeam: TEAM, people }, createRemoteJWKSet(new URL(address)));
-      const req = { headers: { "cf-access-jwt-assertion": await token() } } as unknown as http.IncomingMessage;
-      await expect(signIn(req), name).rejects.toMatchObject({ status: 503 });
+  it("refuses any other key or cookie, the agents' included", async () => {
+    for (const key of ["", "x", AGENT_KEY, ADMIN_KEY.slice(1), signedIn.cookie.split("=")[1]]) {
+      const got = await post("/sign-in", { key });
+      expect([got.status, got.headers.get("set-cookie"), got.text.includes("That isn&#39;t this site&#39;s key.")], key).toEqual([401, null, true]);
     }
-    expect(log).toHaveBeenCalledTimes(2);
-    down.close();
+    const cookies = ["publisher_session=", `publisher_session=${ADMIN_KEY}`, `x${signedIn.cookie}`, `${signedIn.cookie}0`, cookieOf("b".repeat(64), { ...who, adminKey: "b".repeat(64) }), cookieOf(ADMIN_KEY, { ...who, site: "blog" })];
+    for (const cookie of cookies) expect((await ask("/", { cookie })).status, cookie).toBe(401);
+    for (const key of [AGENT_KEY, ADMIN_KEY]) expect((await ask("/", { authorization: `Bearer ${key}` })).status).toBe(401);
+  });
+
+  it("ends after a year, whatever the browser does with the cookie", async () => {
+    const [ends, signature] = signedIn.cookie.split("=")[1].split(".");
+    expect((await ask("/", { cookie: `publisher_session=${Number(ends) + 1}.${signature}` })).status).toBe(401);
+    const clock = vi.spyOn(Date, "now");
+    for (const [at, status] of [[Number(ends) - 1, 200], [Number(ends), 401]]) {
+      clock.mockReturnValue(at * 1000);
+      expect((await ask("/", signedIn)).status).toBe(status);
+    }
+  });
+
+  it("goes on to an address of this site only", async () => {
+    for (const next of ["https://other.example/", "//other.example", "/\\\\other.example", "/.//other.example", "javascript:alert(1)", "http://", ""]) {
+      expect((await post("/sign-in", { key: ADMIN_KEY, next })).headers.get("location"), next).toBe("/");
+    }
+  });
+
+  it("takes forms from its own pages only, with or without Sec-Fetch-Site", async () => {
+    const { host } = new URL(base);
+    const cases: [Record<string, string>, number][] = [
+      [{ origin: `http://${host}` }, 303],
+      [{ origin: "http://other.example" }, 403],
+      [{ origin: `https://${host}` }, 403],
+      [{ origin: `http://${host}.other.example` }, 403],
+      [{ origin: "http://127.0.0.1:1" }, 403],
+      [{ origin: "null" }, 403],
+      [{ origin: "" }, 403],
+      [{ "sec-fetch-site": "same-origin" }, 303],
+      [{ "sec-fetch-site": "cross-site", origin: `http://${host}` }, 403],
+    ];
+    for (const [headers, status] of cases) expect((await post("/sign-in", { key: ADMIN_KEY }, headers)).status, JSON.stringify(headers)).toBe(status);
+    expect((await post("/sign-out", {}, { origin: "http://other.example" })).status).toBe(403);
+  });
+
+  it("says that nothing was saved when the sign-in is gone", async () => {
+    const got = await post("/pieces/tides/edit", { source: "x" });
+    expect(got.status).toBe(401);
+    expect(got.text).toContain("nothing was saved");
+    expect(got.text).toContain('target="_blank"');
   });
 });
 
 describe("the server", () => {
   it("answers /health without a sign-in", async () => {
-    const health = await get("/health");
+    const health = await ask("/health");
     expect([health.status, JSON.parse(health.text)]).toEqual([200, { ok: true, site: "essays", release: null, schema: SCHEMA_VERSION }]);
-    expect((await get("/health", undefined, { method: "HEAD" })).text).toBe("");
-    expect((await get("/health", undefined, { method: "POST" })).status).toBe(405);
-    expect((await get("/", await token(), { method: "POST" })).status).toBe(405);
+    expect((await ask("/health", {}, { method: "HEAD" })).text).toBe("");
+    expect((await ask("/health", {}, { method: "POST" })).status).toBe(405);
+    expect((await post("/", {}, signedIn)).status).toBe(405);
+  });
+
+  it("refuses whatever came through Cloudflare, whoever sent it", async () => {
+    for (const header of ["cf-ray", "cf-connecting-ip"]) {
+      for (const path of ["/", "/health", "/api/agent/pieces"]) expect((await ask(path, { ...signedIn, authorization: `Bearer ${AGENT_KEY}`, [header]: "1" })).status, path).toBe(403);
+    }
   });
 
   it("isn't healthy when its database can't be read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const closed = openDb(":memory:");
     closed.close();
-    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => ({ kind: "person", name: "Ana", email: "a@b" }));
+    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => "Ana"));
     const res = await fetch(`${await listen(broken)}/health`);
     expect([res.status, ((await res.json()) as { ok: boolean }).ok]).toEqual([503, false]);
     broken.close();
@@ -171,8 +184,8 @@ describe("settings", () => {
       database: ":memory:",
       host: "127.0.0.1",
       port: 8000,
-      accessTeam: TEAM,
-      people: expect.any(Map),
+      adminKey: ADMIN_KEY,
+      authorName: "Ana Example",
       agentKey: null,
       targets: [],
       iaspMcp: null,
@@ -181,8 +194,6 @@ describe("settings", () => {
     });
     expect(readSettings({ ...ENV, IASP_MCP_URL: "http://iasp-mcp.localdomain:8000/" }).iaspMcp).toBe("http://iasp-mcp.localdomain:8000");
     expect(readSettings({ ...ENV, PUBLISHER_TARGETS: "catalogue, puzzle,catalogue" }).targets).toEqual(["catalogue", "puzzle"]);
-    const { people: read } = readSettings({ ...ENV, PUBLISHER_PEOPLE: "Ana Example <Ana@example.org>, Ben <ben@example.org>," });
-    expect([...read]).toEqual([["ana@example.org", "Ana Example"], ["ben@example.org", "Ben"]]);
   });
 
   it("are all reported when they are missing or wrong", () => {
@@ -194,9 +205,9 @@ describe("settings", () => {
         return (error as Error).message.split("\n").map((line) => line.split(":")[0]);
       }
     };
-    expect(complaints({})).toEqual(["PUBLISHER_SITE", "PUBLISHER_DB", "ACCESS_TEAM_DOMAIN", "PUBLISHER_PEOPLE"]);
-    for (const team of ["team.example", "http://team.example", "https://team.example/x", "https://u@team.example"]) expect(complaints({ ...ENV, ACCESS_TEAM_DOMAIN: team }), team).toEqual(["ACCESS_TEAM_DOMAIN"]);
-    for (const list of ["ana@example.org", "<ana@example.org>", "Ana <ana>", "Ana <a@b.c>, Ben <A@b.c>"]) expect(complaints({ ...ENV, PUBLISHER_PEOPLE: list }), list).toEqual(["PUBLISHER_PEOPLE"]);
+    expect(complaints({})).toEqual(["PUBLISHER_SITE", "PUBLISHER_DB", "PUBLISHER_ADMIN_KEY", "PUBLISHER_AUTHOR_NAME"]);
+    for (const key of ["a".repeat(31), `${"a".repeat(32)} b`]) expect(complaints({ ...ENV, PUBLISHER_ADMIN_KEY: key }), key).toEqual(["PUBLISHER_ADMIN_KEY"]);
+    expect(complaints({ ...ENV, PUBLISHER_AGENT_KEY: ADMIN_KEY })).toEqual(["PUBLISHER_AGENT_KEY"]);
     for (const port of ["x", "-1", "70000", "1.5"]) expect(complaints({ ...ENV, PUBLISHER_PORT: port }), port).toEqual(["PUBLISHER_PORT"]);
     for (const url of ["iasp-mcp:8000", "http://iasp-mcp:8000/mcp", "file:///x"]) expect(complaints({ ...ENV, IASP_MCP_URL: url }), url).toEqual(["IASP_MCP_URL"]);
     expect(complaints({ ...ENV, PROVENANCE_MCP_URL: "provenance-mcp:8000" })).toEqual(["PROVENANCE_MCP_URL"]);

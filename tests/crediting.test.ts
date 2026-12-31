@@ -9,7 +9,7 @@ import { currentVersion, listVersions, savePiece } from "../src/pieces.js";
 import { type Provenance, provenanceAt } from "../src/provenance.js";
 import { listReviews } from "../src/reviews.js";
 import { createServer } from "../src/server.js";
-import type { Caller } from "../src/sign-in.js";
+import { signedInAs } from "./signed-in.js";
 
 const KEY = "k".repeat(64);
 const servers: http.Server[] = [];
@@ -26,7 +26,7 @@ const PROSE = "The Moon pulls the sea into two bulges, and the Earth turns benea
 
 let db: DB;
 let port: number;
-let caller: Caller;
+let person: string | null;
 /** Credits each client under its own name, as long as it is up. */
 let up: boolean;
 const stamp = vi.fn<Provenance["stamp"]>(async (credit, client) => {
@@ -37,7 +37,7 @@ const stamp = vi.fn<Provenance["stamp"]>(async (credit, client) => {
 });
 const others = { edit: async () => null, element: async () => null };
 const start = async (credits: boolean) =>
-  (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => caller, iaspAt(null) as Iasp, credits ? { stamp, ...others } : null)));
+  (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => person), iaspAt(null) as Iasp, credits ? { stamp, ...others } : null)));
 const save = async (body: object, client?: unknown) => {
   const res = await fetch(`http://127.0.0.1:${port}/api/agent/pieces/tides`, {
     method: "POST",
@@ -57,7 +57,7 @@ const names = () => (currentVersion(db, "tides")!.credit?.contributors as { name
 
 beforeEach(async () => {
   db = openDb(":memory:");
-  caller = { kind: "person", name: "Ana", email: "ana@example.org" };
+  person = "Ana";
   up = true;
   stamp.mockClear();
   await start(true);

@@ -7,14 +7,14 @@ import { withLineBreaksOf } from "../src/editing.js";
 import type { Iasp } from "../src/iasp.js";
 import { currentVersion, listVersions, MAX_SOURCE, type SaveRequest, savePiece } from "../src/pieces.js";
 import { createServer } from "../src/server.js";
-import type { Caller } from "../src/sign-in.js";
+import { signedInAs } from "./signed-in.js";
 
 const servers: http.Server[] = [];
 afterAll(() => servers.forEach((s) => s.close()));
 
 let db: DB;
 let port: number;
-let caller: Caller;
+let person: string | null;
 const iasp = { preview: vi.fn<Iasp["preview"]>(), compare: vi.fn<Iasp["compare"]>(), element: vi.fn<Iasp["element"]>(), saveDraft: vi.fn<Iasp["saveDraft"]>(), post: vi.fn<Iasp["post"]>() };
 
 const save = (piece: string, request: SaveRequest) => {
@@ -23,7 +23,7 @@ const save = (piece: string, request: SaveRequest) => {
   return result.version;
 };
 const start = async (targets = ["catalogue"]) => {
-  const server = createServer(db, { site: "essay", agentKey: null, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, async () => caller, iasp).listen(0, "127.0.0.1");
+  const server = createServer(db, { site: "essay", agentKey: null, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => person), iasp).listen(0, "127.0.0.1");
   servers.push(server);
   await once(server, "listening");
   port = (server.address() as AddressInfo).port;
@@ -48,7 +48,7 @@ const field = (text: string, name: string) => read(new RegExp(`<textarea name="$
 
 beforeEach(async () => {
   db = openDb(":memory:");
-  caller = { kind: "person", name: "Ana", email: "ana@example.org" };
+  person = "Ana";
   for (const f of Object.values(iasp)) f.mockReset().mockResolvedValue({ problem: "iasp-mcp can't be reached right now." });
   await start();
 });
@@ -155,10 +155,10 @@ it("saves only from this site's own form, by a person", async () => {
     expect((await send(path, fields, { ...FROM_HERE, "content-type": "text/plain" })).status).toBe(400);
     expect((await ask("PUT", path, "", FROM_HERE)).status).toBe(405);
   }
-  caller = { kind: "agent", for: "Ana", client: "claude.ai" };
+  person = null;
   for (const path of ["/new", "/pieces/tides/edit"]) {
-    expect((await ask("GET", path)).status).toBe(403);
-    expect((await send(path, fields)).status).toBe(403);
+    expect((await ask("GET", path)).status).toBe(401);
+    expect((await send(path, fields)).status).toBe(401);
   }
   expect([listVersions(db, "tides").length, currentVersion(db, "winds")]).toEqual([1, null]);
 });

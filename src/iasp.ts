@@ -46,7 +46,7 @@ export interface Iasp {
 export const ELEMENT_PATH = "/elements/iasp-editor.js";
 /** Longer than iasp-mcp's own limit, so that its reason arrives. */
 const TIMEOUT_MS = 35_000;
-/** Rendering, looking sources up and several calls to Ghost. Cloudflare gives up on this app's own answer at 100 s. */
+/** Rendering, looking sources up and several calls to Ghost. */
 const DRAFT_TIMEOUT_MS = 90_000;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
