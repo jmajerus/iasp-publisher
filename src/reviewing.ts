@@ -2,6 +2,7 @@ import type http from "node:http";
 import { readForm } from "./body.js";
 import { creditWaiting, type Waiting, waitingCredits } from "./crediting.js";
 import type { DB } from "./db.js";
+import { publishToGhost } from "./ghost.js";
 import { type Html, html } from "./html.js";
 import type { Iasp } from "./iasp.js";
 import { address, heading, NOT_FOUND, type Page, page, problem, textarea, versionLink, when } from "./pages.js";
@@ -30,12 +31,13 @@ async function changedInGhost(iasp: Iasp, review: Review): Promise<string | null
   const got = await iasp.post(review.ghost.id);
   if ("problem" in got) return `Whether the draft in Ghost is still the one that was sent can't be checked. ${got.problem}`;
   if (got.answer.outcome === "not in Ghost") return "The draft isn't in Ghost any more. Send the piece again.";
+  if (review.ghost.replaces) return got.answer.updated_at === review.ghost.replaces.updated_at ? null : "The post was changed in Ghost after this version was sent. Look at it there, and send the piece again.";
   if (!got.answer.body_sha256) return "Whether the draft in Ghost is still the one that was sent can't be checked: iasp-mcp gave no fingerprint of its text. Look at the draft in Ghost.";
   if (got.answer.body_sha256 !== review.ghost.rendered_sha256) return "Someone edited the text in Ghost after it was sent. Put that edit into the source and send it again, or else it is lost.";
   return null;
 }
 
-function reviewView(db: DB, piece: string, v: FullVersion, reviews: Review[], waiting: Waiting[], ghostDrafts: boolean, note: string): Html {
+function reviewView(db: DB, piece: string, v: FullVersion, reviews: Review[], waiting: Waiting[], ghostDrafts: boolean, canPublish: boolean, note: string): Html {
   const state = stateOf(v.version, reviews);
   const latest = reviews.find((r) => r.version === v.version) ?? null;
   const approved = approvedVersion(reviews);
@@ -59,21 +61,26 @@ ${latest?.note && html`<blockquote class="note">${latest.note}</blockquote>`}
 ${compare}
 ${
   draft &&
-  html`<p><a href="${draft.preview_url}" target="_blank" rel="noreferrer">See the draft on the site</a> · <a href="${draft.editor_url}" target="_blank" rel="noreferrer">Open it in Ghost</a></p>
+  html`${
+    draft.replaces
+      ? html`<p>This version isn't in Ghost yet, because <a href="${draft.preview_url}" target="_blank" rel="noreferrer">the post</a> is public. Read it in its <a href="${address(piece, "", { version: v.version })}">preview</a>. Publishing it replaces the post's text.</p>
+${draft.details && html`<table><tbody><tr><th>Its title</th><td>${draft.details.title}</td></tr><tr><th>Its excerpt</th><td>${draft.details.excerpt ?? "None"}</td></tr><tr><th>Its tags</th><td>${draft.details.tags.join(", ") || "None"}</td></tr></tbody></table>`}`
+      : html`<p><a href="${draft.preview_url}" target="_blank" rel="noreferrer">See the draft on the site</a> · <a href="${draft.editor_url}" target="_blank" rel="noreferrer">Open it in Ghost</a></p>`
+  }
 ${draft.warnings.length > 0 && html`<p>iasp-mcp said of it:</p><ul>${draft.warnings.map((w) => html`<li>${w}</li>`)}</ul>`}`
 }
 ${
   state === "in review" &&
   latest &&
   html`<form method="post"><input type="hidden" name="review" value="${latest.id}">
-<p><button name="do" value="approve">Approve version ${v.number}</button></p>
+<p>${canPublish && draft && html`<button name="do" value="approve-publish">Approve and publish version ${v.number}</button> `}<button name="do" value="approve">${canPublish && draft ? "Approve only" : `Approve version ${v.number}`}</button>${canPublish && draft && html` <span class="quiet">Readers see it at once in Ghost. No email is sent.</span>`}</p>
 <p>Or say what should change:</p>
 ${textarea(`name="note" class="short" maxlength="${MAX_NOTE}"`, "What should change", note)}
 <p><button name="do" value="changes">Ask for changes</button></p></form>`
 }
 <form method="post"><input type="hidden" name="version" value="${v.version}">
 ${ghostDrafts && !known && v.for && html`<p><label>If it has a post in Ghost already, that post's id: <input name="post" maxlength="50" pattern="[0-9a-f]{24}"></label> <span class="quiet">Leave it empty to make a new draft.</span></p>`}
-<p><button name="do" value="send">${latest ? "Send again" : `Send version ${v.number} for review`}</button>${ghostDrafts && html` <span class="quiet">This ${known ? "replaces the text of its Ghost draft" : "makes a draft in Ghost"}. Nothing is published.</span>`}</p></form>
+<p><button name="do" value="send">${latest ? "Send again" : `Send version ${v.number} for review`}</button>${ghostDrafts && html` <span class="quiet">${!known ? "This makes a draft in Ghost." : canPublish ? "If its Ghost post is a draft, this replaces the text there. A public one stays as it is." : "This replaces the text of its Ghost draft."} Nothing is published.</span>`}</p></form>
 ${
   reviews.length > 0 &&
   html`<h2>Reviews</h2>
@@ -92,7 +99,7 @@ export async function reviewPage(db: DB, { site, ghostDrafts }: Pick<Settings, "
     const v = currentVersion(db, piece)!;
     const body = html`${heading(piece, v, v.version, "review")}
 ${trouble !== null && problem(trouble)}
-${reviewView(db, piece, v, listReviews(db, piece), waitingCredits(db, piece), ghostDrafts, note)}`;
+${reviewView(db, piece, v, listReviews(db, piece), waitingCredits(db, piece), ghostDrafts, iasp.live !== undefined, note)}`;
     return { status, body: page(site, person, titleOf(v.source) ?? piece, body) };
   };
   if (req.method !== "POST") return answer(200, null);
@@ -108,7 +115,8 @@ ${reviewView(db, piece, v, listReviews(db, piece), waitingCredits(db, piece), gh
     const trouble = await inTurn(piece, () => creditWaiting(db, provenance, piece, person));
     return trouble === null ? done : answer(409, `The credit isn't recorded. ${trouble}`);
   }
-  if (what !== "approve" && what !== "changes") return answer(400, "The form didn't say what to do.");
+  const approving = what === "approve" || what === "approve-publish";
+  if (!approving && what !== "changes") return answer(400, "The form didn't say what to do.");
 
   const note = (sent.get("note") ?? "").replace(/\r\n?/g, "\n").trim();
   const id = Number(sent.get("review"));
@@ -117,12 +125,15 @@ ${reviewView(db, piece, v, listReviews(db, piece), waitingCredits(db, piece), gh
     if (note.length > MAX_NOTE) return answer(400, `The note has ${note.length} characters, and ${MAX_NOTE} is the most it can have.`, note);
   }
   return inTurn(piece, async () => {
-    if (what === "approve") {
+    if (approving) {
       const [latest] = listReviews(db, piece);
       const trouble = latest?.id === id && !latest.decision ? await changedInGhost(iasp, latest) : null;
       if (trouble) return answer(409, `It isn't approved. ${trouble}`, note);
     }
-    const refusal = decide(db, piece, id, what === "approve" ? "approved" : "changes", what === "changes" ? note : null, person);
-    return refusal ? answer(409, `Nothing was recorded. ${REFUSALS[refusal]}`, note) : done;
+    const refusal = decide(db, piece, id, approving ? "approved" : "changes", approving ? null : note, person);
+    if (refusal) return answer(409, `Nothing was recorded. ${REFUSALS[refusal]}`, note);
+    if (what !== "approve-publish") return done;
+    const trouble = await publishToGhost(db, iasp, piece, listReviews(db, piece)[0].version, person);
+    return trouble === null ? { ...done, location: address(piece, "publishing") } : answer(409, `It is approved, but it isn't published. ${trouble}`);
   });
 }

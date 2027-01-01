@@ -1,7 +1,8 @@
 import { waitingCredits } from "./crediting.js";
 import type { DB } from "./db.js";
-import { ghostDetails, type GhostPost, type Iasp, type Issue } from "./iasp.js";
-import { currentVersion, formerTargets, type FullVersion, getVersion, type Saver } from "./pieces.js";
+import { changedInPost, sinceLastWritten, standingIn } from "./ghost.js";
+import type { GhostPost, Iasp, Issue, Outcome } from "./iasp.js";
+import { currentVersion, formerTargets, type FullVersion, getVersion, type Saver, type Target } from "./pieces.js";
 import { GHOST, placesOf, recordPublication } from "./publications.js";
 import { type GhostDraft, listReviews, otherPieceOf, recordReview, requestedChanges, stateOf } from "./reviews.js";
 
@@ -40,6 +41,22 @@ async function notItsPost(db: DB, iasp: Iasp, piece: string, target: FullVersion
   return other && `The post with the id ${id} may be of the piece '${other}', which was sent to it or was for the ${target.kind} '${target.id}' before. If it isn't needed, delete it in Ghost, or else take the tag ${tag} off it. Then send this piece without an id.`;
 }
 
+/** What publishing the version in place of a public post would write, with what a person should know before they approve it. */
+async function plan(db: DB, iasp: Iasp, piece: string, v: FullVersion, post: string, notFor: Target[], now: GhostPost): Promise<Outcome<GhostDraft>> {
+  const there = standingIn(db, piece, now, listReviews(db, piece), post);
+  const shown = there && { version: getVersion(db, piece, there.version)!, rendered_sha256: there.ghost.rendered_sha256 };
+  const got = await iasp.live!.prepare(v, post, notFor, shown);
+  if ("problem" in got) return got;
+  const { draft, elsewhere } = got.answer;
+  // Of what someone changed in Ghost, only what this version would write over.
+  const lost = there ? there.changed.filter((c) => c === "text" || changedInPost(now, draft).changed.includes(c)) : ["text"];
+  const notes = [
+    ...(lost.length ? [`${there ? "Someone changed this in Ghost after it was sent" : "This wasn't sent from here"}: ${lost.join(", ")}. Publishing this version replaces it.`] : []),
+    ...(elsewhere ? [`The post's words also change where the source didn't, because of the renderer or of a cited record. The first place: “${elsewhere.before}” becomes “${elsewhere.after}”.`] : []),
+  ];
+  return { answer: { ...draft, warnings: [...notes, ...draft.warnings] } };
+}
+
 /** Sends the version, inside `inTurn`. `givenPost` is a Ghost post that a person named. The answer is why not, or null when it is sent. */
 export async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: string, version: string, sender: Saver, givenPost = ""): Promise<string | null> {
   const v = getVersion(db, piece, version);
@@ -50,44 +67,39 @@ export async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: stri
     return null;
   }
   const known = listReviews(db, piece).find((r) => r.ghost)?.ghost?.id ?? null;
-  const notFor = formerTargets(db, piece); // of this version: a newer one may be saved while Ghost is asked
+  const notFor = formerTargets(db, piece, v);
   const named = known === null && givenPost ? givenPost : null;
   const trouble = named && (await notItsPost(db, iasp, piece, v.for, named));
   if (trouble) return `It wasn't sent. ${trouble}`;
-  const got = await iasp.saveDraft(v, known ?? named, notFor);
+  const post = known ?? named;
+  const now = post !== null && iasp.live ? await iasp.post(post) : null;
+  if (now && "problem" in now) return `It wasn't sent. ${now.problem}`;
+  const live = post !== null && now?.answer.status === "published";
+  const got = live ? await plan(db, iasp, piece, v, post, notFor, now.answer) : await iasp.saveDraft(v, post, notFor);
   if ("problem" in got) return `It wasn't sent. ${got.problem}`;
   const draft = got.answer;
   db.transaction(() => {
     recordReview(db, piece, version, draft, sender);
-    // iasp-mcp saves to a draft only, so someone unpublished the post since it was recorded as public.
-    if (placesOf(db, piece, []).some((p) => p.destination === GHOST)) recordPublication(db, piece, GHOST, null, sender.name);
+    // That saved to a draft, which iasp-mcp does to no other post. So someone unpublished the post since it was recorded as public.
+    if (!live && placesOf(db, piece, []).some((p) => p.destination === GHOST)) recordPublication(db, piece, GHOST, null, sender.name);
   }).immediate();
   return null;
 }
 
-const DETAILS = ["title", "excerpt", "tags"] as const;
-
-/** What someone changed in Ghost after a version was sent there, by what a save writes; and what of that can't be compared. */
-export function changedInPost(now: GhostPost, sent: GhostDraft): { changed: string[]; unchecked: string[] } {
-  const [is, was] = [ghostDetails(now), sent.details];
-  const changed: string[] = now.body_sha256 === sent.rendered_sha256 ? [] : ["text"];
-  if (!is || !was) return { changed, unchecked: [...DETAILS] };
-  return { changed: [...changed, ...DETAILS.filter((k) => JSON.stringify(is[k]) !== JSON.stringify(was[k]))], unchecked: [] };
-}
-
 /** Why an agent's save may not replace the draft, or null when it may: what someone changed in Ghost would be lost. */
-async function editedInGhost(iasp: Iasp, draft: GhostDraft): Promise<string | null> {
-  const got = await iasp.post(draft.id);
+async function editedInGhost(db: DB, iasp: Iasp, piece: string, post: string): Promise<string | null> {
+  const got = await iasp.post(post);
   if ("problem" in got) return `Whether someone edited the draft in Ghost can't be checked. ${got.problem}`;
   if (got.answer.outcome === "not in Ghost") return null;
-  const { changed, unchecked } = changedInPost(got.answer, draft);
+  const there = sinceLastWritten(db, piece, got.answer, listReviews(db, piece), post);
+  const { changed, unchecked } = there ?? { changed: ["text"], unchecked: [] };
   const ask = "Ask a person to look: they can put the edit into the source, or send the piece themselves from its review page.";
   if (unchecked.length) return `Whether someone edited the draft in Ghost can't be checked: its ${unchecked.join(", ")} aren't known. ${ask}`;
   return changed.length ? `Someone may have edited the draft in Ghost since it was sent (${changed.join(", ")}), and sending could replace that. ${ask}` : null;
 }
 
 export type AgentSend =
-  /** `preview_url` is the Ghost draft's, or null on a site that makes none. `issues` are for the agent to weigh: none is an error. */
+  /** `preview_url` is the Ghost draft's. It is null on a site that makes none, and for a public post, which isn't changed yet. `issues` are for the agent to weigh: none is an error. */
   | { result: "sent"; version: string; preview_url: string | null; issues: Issue[]; warnings: string[] }
   /** Someone sent this version already, and it waits for a person. Nothing was sent again. */
   | { result: "in-review"; version: string }
@@ -121,8 +133,8 @@ export const sendForAgent = (db: DB, iasp: Iasp, ghostDrafts: boolean, piece: st
     const { issues, warnings } = checked.answer;
     if (issues.some((i) => i.severity === "error")) return { result: "errors", issues };
     const last = ghostDrafts ? reviews.find((r) => r.ghost)?.ghost : null;
-    const trouble = (last && (await editedInGhost(iasp, last))) ?? (await send(db, iasp, ghostDrafts, piece, version, { name, kind: "agent" }));
+    const trouble = (last && (await editedInGhost(db, iasp, piece, last.id))) ?? (await send(db, iasp, ghostDrafts, piece, version, { name, kind: "agent" }));
     if (trouble !== null) return { result: "not-sent", reason: trouble };
     const draft = listReviews(db, piece)[0].ghost;
-    return { result: "sent", version, preview_url: draft?.preview_url ?? null, issues, warnings: [...new Set([...warnings.map(String), ...(draft?.warnings ?? [])])] };
+    return { result: "sent", version, preview_url: draft && !draft.replaces ? draft.preview_url : null, issues, warnings: [...new Set([...warnings.map(String), ...(draft?.warnings ?? [])])] };
   });

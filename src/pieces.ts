@@ -149,16 +149,11 @@ export function currentVersion(db: DB, piece: string): FullVersion | null {
   return fromRow(db.prepare(`SELECT ${FULL} FROM versions WHERE piece = ? ORDER BY number DESC LIMIT 1`).get(piece));
 }
 
-/** What the piece was for in earlier versions, and isn't in the current one. */
-export const formerTargets = (db: DB, piece: string): Target[] =>
-  db
-    .prepare(
-      `SELECT DISTINCT v.for_kind AS kind, v.for_id AS id FROM versions v
-        JOIN (SELECT for_kind, for_id FROM versions WHERE piece = @piece ORDER BY number DESC LIMIT 1) now
-        WHERE v.piece = @piece AND v.for_kind IS NOT NULL AND (v.for_kind, v.for_id) IS NOT (now.for_kind, now.for_id)
-        ORDER BY 1, 2`,
-    )
-    .all({ piece }) as Target[];
+/** What the piece was for before this version, and isn't in it. */
+export const formerTargets = (db: DB, piece: string, { number, for: now }: Pick<FullVersion, "number" | "for">): Target[] =>
+  (db.prepare("SELECT DISTINCT for_kind AS kind, for_id AS id FROM versions WHERE piece = ? AND number < ? AND for_kind IS NOT NULL ORDER BY 1, 2").all(piece, number) as Target[]).filter(
+    (t) => t.kind !== now?.kind || t.id !== now.id,
+  );
 
 export function getVersion(db: DB, piece: string, version: string): FullVersion | null {
   return fromRow(db.prepare(`SELECT ${FULL} FROM versions WHERE piece = ? AND version = ?`).get(piece, version));

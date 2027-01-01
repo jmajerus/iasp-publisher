@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import type http from "node:http";
 import { readForm } from "./body.js";
 import type { DB } from "./db.js";
+import { publishToGhost, recordGhost } from "./ghost.js";
 import { type Html, html } from "./html.js";
 import { type Iasp, isLink } from "./iasp.js";
 import { address, heading, NOT_FOUND, type Page, page, previewOf, problem, versionLink, when } from "./pages.js";
 import { currentVersion, type FullVersion, getVersion, PIECE_NAME } from "./pieces.js";
 import { chooseMain, GHOST, listPublications, type Place, placesOf, recordPublication, wasApproved } from "./publications.js";
 import { approvedVersion, listReviews } from "./reviews.js";
-import { changedInPost, inTurn } from "./sending.js";
+import { inTurn } from "./sending.js";
 import { destinationsOf, type Settings } from "./settings.js";
 import { titleOf } from "./title.js";
 
@@ -24,7 +25,7 @@ const STATES: Record<Place["state"], string> = { "not published": "Not published
 
 const hidden = (fields: Record<string, string | number | null>) => Object.entries(fields).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`);
 
-function placeView(db: DB, piece: string, p: Place, approved: FullVersion | null, inSettings: boolean): Html {
+function placeView(db: DB, piece: string, p: Place, approved: FullVersion | null, inSettings: boolean, canPublish: boolean): Html {
   const ghost = p.destination === GHOST;
   const seen = hidden({ to: p.destination, seen: p.record });
   const record = p.state === "current" ? "Correct the address" : p.state === "not published" ? `Record version ${approved?.number} as published` : `Record that version ${approved?.number} is there now`;
@@ -38,7 +39,10 @@ ${
   !inSettings
     ? problem("This place isn't in the site's settings any more.")
     : ghost
-      ? html`<form method="post"><p>Publish, update or unpublish the post in Ghost. Then: <button name="do" value="ghost">Record what Ghost has</button></p></form>`
+      ? html`${
+          canPublish && approved && p.state !== "current" && html`<form method="post">${hidden({ version: approved.version })}<p><button name="do" value="to-ghost">${p.version === null ? `Publish version ${approved.number}` : `Update the post to version ${approved.number}`}</button> <span class="quiet">Readers see it at once. No email is sent.</span></p></form>`
+        }
+<form method="post"><p>${canPublish ? "If you published, changed or unpublished the post in Ghost itself:" : "Publish, update or unpublish the post in Ghost. Then:"} <button name="do" value="ghost">Record what Ghost has</button></p></form>`
       : approved &&
         html`<form method="post">${seen}${hidden({ version: approved.version })}
 <p>${p.state !== "current" && html`<a href="${address(piece, "publishing/text", { version: approved.version })}">Copy the finished text of version ${approved.number}</a> and publish it there. Then give its address:<br>`}
@@ -47,7 +51,7 @@ ${
 ${p.version !== null && !(ghost && inSettings) && html`<form method="post">${seen}<p><button name="do" value="down">Record that it was taken down</button></p></form>`}`;
 }
 
-function publishingView(db: DB, piece: string, v: FullVersion, destinations: string[]): Html {
+function publishingView(db: DB, piece: string, v: FullVersion, destinations: string[], canPublish: boolean): Html {
   const reviews = listReviews(db, piece);
   const places = placesOf(db, piece, destinations, reviews);
   const version = approvedVersion(reviews);
@@ -59,42 +63,13 @@ function publishingView(db: DB, piece: string, v: FullVersion, destinations: str
       : html`No version is approved yet, and only an approved one should be published. See its <a href="${address(piece, "review")}">review</a>.`
   }</p>
 ${places.length === 0 && html`<p>This site has no places to publish to. Its settings name them: <code>GHOST_DRAFTS</code> and <code>PUBLISHER_BY_HAND</code>.</p>`}
-${places.map((p) => placeView(db, piece, p, approved, destinations.includes(p.destination)))}
+${places.map((p) => placeView(db, piece, p, approved, destinations.includes(p.destination), canPublish))}
 ${
   records.length > 0 &&
   html`<h2>What was recorded</h2>
 <table><thead><tr><th>Place</th><th>What</th><th>Recorded</th></tr></thead>
 <tbody>${records.map((r) => html`<tr><td>${r.destination}</td><td>${r.version === null ? "Taken down" : html`${versionLink(db, piece, r.version)}<br>${r.url}${r.changed.length > 0 && html`<br>Changed there: ${r.changed.join(", ")}`}${r.unchecked.length > 0 && html`<br>Not compared: ${r.unchecked.join(", ")}`}`}</td><td>${when(r.recorded_at)}<br><span class="quiet">${r.recorded_by}</span></td></tr>`)}</tbody></table>`
 }`;
-}
-
-/** Record what Ghost has, inside `inTurn`. The answer is what to tell the person when nothing was recorded, or null. */
-async function recordGhost(db: DB, iasp: Iasp, piece: string, person: string): Promise<string | null> {
-  const sent = listReviews(db, piece).flatMap((r) => (r.ghost ? [{ version: r.version, ghost: r.ghost }] : []));
-  if (!sent.length) return "This piece has no post in Ghost yet. Sending it for review makes one.";
-  const [{ ghost: latest }] = sent;
-  const got = await iasp.post(latest.id);
-  if ("problem" in got) return `Nothing was recorded. ${got.problem}`;
-  const post = got.answer;
-  if (post.status === "published") {
-    if (!isLink(post.url)) return "Nothing was recorded. Ghost says that the post is published, but not where.";
-    // Null is an answer: the body isn't the one card that a save makes, so someone changed it in Ghost.
-    if (post.body_sha256 === undefined) return "Nothing was recorded. iasp-mcp's answer has no fingerprint of the post's text, which says which version it is.";
-    // A save replaces the whole body. So a text that none of them sent is a changed copy of the last one.
-    const match = sent.find((s) => s.ghost.id === latest.id && s.ghost.rendered_sha256 === post.body_sha256) ?? sent[0];
-    recordPublication(db, piece, GHOST, { version: match.version, url: post.url, ...changedInPost(post, match.ghost) }, person);
-    return null;
-  }
-  const gone = post.outcome === "not in Ghost";
-  if (!gone && !["draft", "scheduled", "sent"].includes(post.status ?? "")) return "Nothing was recorded. iasp-mcp's answer doesn't say whether the post is published.";
-  if (placesOf(db, piece, []).some((p) => p.destination === GHOST)) {
-    recordPublication(db, piece, GHOST, null, person);
-    return null;
-  }
-  if (gone) return "The post isn't in Ghost any more. Send the piece for review again to make a new one.";
-  if (post.status === "scheduled") return "Ghost will publish the post at the time that was set there. Record it once it has.";
-  if (post.status === "sent") return "Ghost sent the post by email only, so it has no public address to record.";
-  return "The post is still a draft in Ghost. Publish it there, and then record it here.";
 }
 
 async function textView(iasp: Iasp, piece: string, v: FullVersion, main: Place | undefined): Promise<Html> {
@@ -135,7 +110,7 @@ ${await textView(iasp, piece, v, main)}`, FINISHED_SCRIPT_PATH) };
     const v = currentVersion(db, piece)!;
     return { status, body: page(site, person, title, html`${heading(piece, v, v.version, "publishing")}
 ${trouble !== null && problem(trouble)}
-${publishingView(db, piece, v, destinations)}`) };
+${publishingView(db, piece, v, destinations, iasp.live !== undefined)}`) };
   };
   if (req.method !== "POST") return answer(200, null);
 
@@ -150,6 +125,11 @@ ${publishingView(db, piece, v, destinations)}`) };
       // A send at the same time could replace what was read.
       const trouble = await inTurn(piece, () => recordGhost(db, iasp, piece, person));
       return trouble === null ? done : answer(409, trouble);
+    }
+    case "to-ghost": {
+      if (!destinations.includes(GHOST)) return answer(400, "This site doesn't use Ghost.");
+      const trouble = await inTurn(piece, () => publishToGhost(db, iasp, piece, sent.get("version") ?? "", person));
+      return trouble === null ? done : answer(409, `It isn't published. ${trouble}`);
     }
     case "publish": {
       if (!settings.byHand.includes(to)) return answer(400, "Nothing was recorded. There is no such place to publish by hand.");

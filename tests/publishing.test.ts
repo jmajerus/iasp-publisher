@@ -28,7 +28,7 @@ let person: string | null;
 const iasp = { preview: vi.fn<Iasp["preview"]>(), compare: vi.fn<Iasp["compare"]>(), element: vi.fn<Iasp["element"]>(), saveDraft: vi.fn<Iasp["saveDraft"]>(), post: vi.fn<Iasp["post"]>() };
 
 const start = async (ghostDrafts: boolean, byHand: string[]) => {
-  const server = createServer(db, { site: "essay", agentKey: KEY, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts, byHand }, signedInAs(() => person), iasp);
+  const server = createServer(db, { site: "essay", agentKey: KEY, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts, ghostPublishKey: null, byHand }, signedInAs(() => person), iasp);
   servers.push(server.listen(0, "127.0.0.1"));
   await once(server, "listening");
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

@@ -15,7 +15,7 @@ let db: DB;
 let port: number;
 
 async function start(agentKey: string | null, targets = ["catalogue", "puzzle"]) {
-  const server = createServer(db, { site: "essay", agentKey, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [] }, signedInAs(() => null)).listen(0, "127.0.0.1");
+  const server = createServer(db, { site: "essay", agentKey, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [], ghostPublishKey: null }, signedInAs(() => null)).listen(0, "127.0.0.1");
   servers.push(server);
   await once(server, "listening");
   return (server.address() as AddressInfo).port;
