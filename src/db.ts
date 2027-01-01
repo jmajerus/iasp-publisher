@@ -168,3 +168,18 @@ export function openDb(path: string): DB {
   }
   return db;
 }
+
+/** Does `act` in one transaction, and undoes it unless `keep` says to keep what came of it. */
+export function tryOut<T>(db: DB, act: () => T, keep: (result: T) => boolean = () => false): T {
+  let result: T | undefined;
+  const undo = new Error("undo");
+  try {
+    db.transaction(() => {
+      result = act();
+      if (!keep(result)) throw undo;
+    }).immediate();
+  } catch (error) {
+    if (error !== undo) throw error;
+  }
+  return result!;
+}
