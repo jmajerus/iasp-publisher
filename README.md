@@ -2,7 +2,7 @@
 
 Keeps essays or blog posts written in [IASP](https://github.com/jmajerus/iasp) Markdown, and takes them through review to where they are published. AI agents and people write; only a person approves and publishes.
 
-**Status:** in progress. Pieces can be written, credited and approved. It records where each one is public, and a person does the publishing: in Ghost, or by pasting the finished text elsewhere. The app can't publish to Ghost itself yet.
+**Status:** in progress. Pieces can be written, credited and approved. A person publishes them from here to Ghost, or by pasting the finished text elsewhere, and the app records where each one is public.
 
 The design is in [iasp-mcp](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-and-resolved-document.md#essays-and-blog-posts-the-publishing-app). Each site has its own instance of this app, in its own container, with its own settings and SQLite database. Checking, previewing and comparing are done by iasp-mcp, which stores no documents.
 
@@ -77,11 +77,15 @@ The credit page shows [provenance-mcp's `<provenance-editor>`](https://github.co
 
 1. **A person or an [agent](#sending-for-review) sends the current version for review.** With `GHOST_DRAFTS=on`, iasp-mcp renders it into a Ghost draft. That draft is what gets reviewed.
 2. **A person approves it, or says what should change.** The list has a section for everything that waits.
-3. **A person [publishes](#publishing) what was approved.**
+3. **A person [publishes](#publishing) what was approved.** For Ghost, **Approve and publish** does both at once.
 
 - **An approval is of what the person saw.** It is refused when a newer version was saved, when the piece was sent again, or when someone edited the draft in Ghost. If iasp-mcp can't say whether the draft was edited, it is refused too.
 - **The first send never writes over a post that is there.** It makes a new draft, or names the post it found. If that post is this piece's own, give its id in the form: it is used only when its tag in Ghost (`#cc-<kind>-<id>`) is that of the piece's target, and no other piece was sent to it or ever had that target. Later sends go to the same post, and take off the tags of what the piece was for before.
-- **A published post isn't touched.** iasp-mcp refuses, and says to unpublish it in Ghost first.
+- **A published post isn't touched by a review.** With `GHOST_PUBLISH_KEY`, the review shows what would replace it: the preview, what changed in the source, and the post's new title, excerpt and tags. It also says when:
+  - someone edited the post in Ghost, and publishing would replace that
+  - words will change where the source didn't, because the renderer or a cited record changed
+
+  Without the key, iasp-mcp refuses, and says to unpublish the post in Ghost first.
 - **Reviews and decisions are only added to**, like versions. Which version is approved follows from them.
 
 ## Publishing
@@ -95,7 +99,13 @@ A site's settings name its places: `GHOST_DRAFTS=on` is the Ghost site, and `PUB
 | Behind | An earlier approved version is there. The list of pieces shows these too |
 | Published without approval | Someone published a draft in Ghost that nobody had approved here |
 
-**In Ghost**, publish, update or unpublish the post yourself, then press **Record what Ghost has**. The app reads the post and records its address and which version it is. If its text, title, excerpt or tags were changed in Ghost after it was sent, or can't be compared, the page says so. Sending a new version to an unpublished post records that it was taken down.
+**In Ghost**, with `GHOST_PUBLISH_KEY` set, press **Publish version N** or **Update the post**. Readers see it at once, at the same address as before, and no email is sent. The app and iasp-mcp publish only what was approved:
+
+- **A draft** is published as it is in Ghost, if its text is still the approved one. A title, excerpt, tag or image that you set there stays.
+- **A public post** gets the approved version's text, title, excerpt and tags. If anything in the post was changed after the version was sent, or the version no longer comes out the same, nothing is published, and it has to be sent again.
+- **If an answer is lost**, press it again. The app looks at what Ghost has first, and publishes nothing twice.
+
+You can still publish, update or unpublish the post in Ghost itself. Then press **Record what Ghost has**. The app reads the post and records its address and which version it is. If its text, title, excerpt or tags were changed in Ghost after it was sent, or can't be compared, the page says so. Sending a new version to an unpublished post records that it was taken down.
 
 **By hand**, copy the finished text, paste it into the other place's editor, publish it, and give the app its address. Only an approved version can be recorded. The app can't see what is there: if you take it down or change its address, record that.
 
@@ -128,7 +138,7 @@ An agent sends the current version as a person does, and then a person decides. 
 
 | `result` | Status | Meaning |
 |---|---|---|
-| `sent` | 201 | It waits for a person. `preview_url` is the Ghost draft's, if the site makes them; `issues` and `warnings` are what the checks still say |
+| `sent` | 201 | It waits for a person. `preview_url` is the Ghost draft's. It is `null` if the site makes none, and for a post that is public, which stays as it is; `issues` and `warnings` are what the checks still say |
 | `in-review`, `approved` | 200 | This version waits already, or is approved. Nothing was done |
 | `stale` | 409 | It isn't the current version (`current_version`) |
 | `changes-requested` | 409 | A person asked for changes in this version, so a new one has to be saved first |
@@ -140,7 +150,7 @@ An agent can't do all that a person can on the review page:
 - It can't send a version again, which would replace the draft while someone reads it.
 - It can't send a version with an error in it, nor one that a person turned down.
 - It can't replace a draft whose text, title, excerpt or tags someone changed in Ghost since it was last sent.
-- It can't choose the post in Ghost.
+- It can't choose the post in Ghost, nor publish. iasp-mcp has no tool for that, and the key for it is only in this app and iasp-mcp.
 
 ### Crediting them
 

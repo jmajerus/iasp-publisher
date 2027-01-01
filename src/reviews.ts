@@ -12,7 +12,7 @@ export interface GhostDetails {
   tags: string[];
 }
 
-/** The Ghost draft that a review is of, as iasp-mcp answered when it was made. */
+/** The Ghost post that a review is of, as iasp-mcp answered when the version was sent. */
 export interface GhostDraft {
   id: string;
   title: string;
@@ -21,11 +21,16 @@ export interface GhostDraft {
   url_when_published: string;
   /** The fingerprint of the body that was sent. Another one in Ghost means someone edited it there. */
   rendered_sha256: string;
-  /** What else a save writes, as Ghost had it after this one; null when that couldn't be read. */
+  /** What else a save writes: as Ghost had it after this one, or will have it. Null when that couldn't be read. */
   details: GhostDetails | null;
   /** Which IASP rendered it. */
   iasp: unknown;
   warnings: string[];
+  /**
+   * Only for a post that was public. Nothing was written to it: this is what publishing the version would write, in
+   * place of what the post had at this moment.
+   */
+  replaces?: { updated_at: string };
 }
 
 export type Decision = "approved" | "changes";

@@ -21,6 +21,8 @@ export interface Settings {
   provenanceMcp: string | null;
   /** Whether sending a piece for review makes a draft on the Ghost site that iasp-mcp is set up for. */
   ghostDrafts: boolean;
+  /** The key with which iasp-mcp publishes to that site for a person here; null leaves the publishing to them, in Ghost. */
+  ghostPublishKey: string | null;
   /** The places where a person publishes by hand, such as `Substack`, by the names that the pages show. */
   byHand: string[];
 }
@@ -76,6 +78,11 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   if (drafts !== "on" && drafts !== "off") problems.push("GHOST_DRAFTS: 'on' or 'off'.");
   if (drafts === "on" && !value("IASP_MCP_URL")) problems.push("GHOST_DRAFTS: iasp-mcp makes the drafts, so this needs IASP_MCP_URL.");
 
+  const ghostPublishKey = value("GHOST_PUBLISH_KEY") || null;
+  if (ghostPublishKey && !isKey(ghostPublishKey)) problems.push("GHOST_PUBLISH_KEY: use 32 letters and digits or more, the same as iasp-mcp has.");
+  if (ghostPublishKey && (ghostPublishKey === adminKey || ghostPublishKey === agentKey)) problems.push("GHOST_PUBLISH_KEY: use another key than the other two here.");
+  if (ghostPublishKey && drafts !== "on") problems.push("GHOST_PUBLISH_KEY: what is published is a Ghost draft, so this needs GHOST_DRAFTS=on.");
+
   const byHand = value("PUBLISHER_BY_HAND").split(",").map((t) => t.trim()).filter(Boolean);
   const folded = byHand.map((t) => t.toLowerCase());
   if (byHand.some((t) => t.length > 50 || /\p{Cc}/u.test(t))) problems.push("PUBLISHER_BY_HAND: a place's name has 50 characters at most, all on one line.");
@@ -83,5 +90,5 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   else if (folded.includes(GHOST.toLowerCase())) problems.push("PUBLISHER_BY_HAND: 'Ghost' is for the site that GHOST_DRAFTS uses. Name another one otherwise, such as 'Ghost newsletter'.");
 
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on", byHand };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on", ghostPublishKey, byHand };
 }

@@ -58,7 +58,7 @@ function health(db: DB, site: string): { status: number; body: object } {
   }
 }
 
-export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "provenanceMcp" | "ghostDrafts" | "byHand">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp), provenance: Provenance | null = provenanceAt(settings.provenanceMcp)): http.Server {
+export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "provenanceMcp" | "ghostDrafts" | "ghostPublishKey" | "byHand">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp, undefined, settings.ghostPublishKey), provenance: Provenance | null = provenanceAt(settings.provenanceMcp)): http.Server {
   const { site } = settings;
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const target = req.url ?? "/";
