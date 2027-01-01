@@ -185,7 +185,8 @@ describe("the program on the person's computer", () => {
     writeFileSync(file, "Three.\n");
     await listen(port);
     await arrives("tides", "Three.\n");
-    expect(notices).toHaveLength(2);
+    // The text is in the database before the program has the answer that tells it the app is back.
+    await vi.waitFor(() => expect(notices).toEqual([expect.stringContaining("can't be reached"), expect.stringContaining("again")]));
   });
 
   it("goes on with the same file when it is opened again, with what wasn't sent", async () => {
