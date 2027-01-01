@@ -5,6 +5,7 @@ import { currentVersion, type Details, type FullVersion, getVersion, listPieces,
 import { behindSomewhere } from "./publications.js";
 import { awaitingReview, listReviews, stateOf } from "./reviews.js";
 import { titleOf } from "./title.js";
+import { unsavedTexts } from "./working.js";
 
 /** The pages for reading pieces, and what the editing form shares with them. Only a signed-in person gets here. */
 
@@ -49,6 +50,9 @@ const STYLE = new Html(`
   .note { white-space: pre-wrap; border-left: 4px solid #8886; margin-left: 0; padding-left: .75rem; }
   textarea.short { height: 8rem; }
   .edit input:not([type]) { font: inherit; }
+  #preview { position: relative; }
+  /* The next preview, until it has loaded: it has to be laid out, or it couldn't be scrolled to where the person was. */
+  .coming { position: absolute; inset: 0 0 auto; visibility: hidden; }
   iframe { width: 100%; height: 80vh; border: 1px solid #8886; background: #fff; }
   /* Its own colours are for a light page, and its menus don't shrink. */
   provenance-editor { color-scheme: light; background: #fff; color: #111; border: 1px solid #8886; padding: .5rem .75rem; margin: 1rem 0; overflow-x: auto; }
@@ -57,7 +61,7 @@ const STYLE = new Html(`
 `);
 
 /** `person` is null on the page for signing in. */
-export function page(site: string, person: string | null, title: string, body: Html, script: string | null = null): string {
+export function page(site: string, person: string | null, title: string, body: Html, script: string | string[] = []): string {
   return html`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -65,7 +69,7 @@ export function page(site: string, person: string | null, title: string, body: H
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title === site ? site : `${title} · ${site}`}</title>
 <style>${STYLE}</style>
-${script && html`<script type="module" src="${script}"></script>`}
+${[script].flat().map((src) => html`<script type="module" src="${src}"></script>`)}
 </head>
 <body>
 <header><a href="/">${site}</a>${person && html`<form method="post" action="/sign-out">Signed in as ${person}. <button>Sign out</button></form>`}</header>
@@ -94,6 +98,7 @@ function listPage(db: DB, site: string, search: URLSearchParams): { title: strin
   const { total, pieces } = listPieces(db, { query, limit: PER_PAGE, offset });
   const awaiting = awaitingReview(db);
   const behind = behindSomewhere(db);
+  const writing = unsavedTexts(db);
   const part = (from: number) => `/?${new URLSearchParams({ ...(query && { query }), offset: String(from) })}`;
   return {
     title: site,
@@ -108,11 +113,16 @@ ${
   })}</tbody></table>`
 }
 ${
+  writing.length > 0 &&
+  html`<h2>Being written in Typora</h2>
+<table><tbody>${writing.map((w) => html`<tr><td><a href="${currentVersion(db, w.piece) ? address(w.piece, "edit") : `/new?name=${w.piece}`}">${titleOf(w.source) ?? w.piece}</a></td><td>not saved as a version yet</td><td>changed ${when(w.changed_at)}</td></tr>`)}</tbody></table>`
+}
+${
   behind.length > 0 &&
   html`<h2>Behind where published</h2>
 <table><tbody>${behind.map(({ piece, places }) => html`<tr><td><a href="${address(piece, "publishing")}">${titleOf(currentVersion(db, piece)!.source) ?? piece}</a></td><td>an earlier approved version is on ${places.map((p) => p.destination).join(", ")}</td></tr>`)}</tbody></table>`
 }
-${awaiting.length + behind.length > 0 && html`<h2>All pieces</h2>`}
+${awaiting.length + writing.length + behind.length > 0 && html`<h2>All pieces</h2>`}
 <form><label>Find in names and text: <input type="search" name="query" value="${query}" maxlength="200"></label> <button>Find</button></form>
 ${
   pieces.length

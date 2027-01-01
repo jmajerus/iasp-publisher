@@ -135,6 +135,17 @@ export const MIGRATIONS: readonly string[] = [
     WHEN EXISTS (SELECT 1 FROM main_places WHERE id = NEW.id)
     BEGIN SELECT RAISE(ABORT, 'a chosen main place is never replaced'); END;
   `,
+  // Text that is being written in an editor on someone's computer. Unlike a version, it changes with every save there.
+  `
+  CREATE TABLE working_texts (
+    id TEXT PRIMARY KEY,
+    piece TEXT NOT NULL UNIQUE,
+    base_version TEXT,
+    source TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    changed_at TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -4,7 +4,7 @@ import { AGENT_API, answerAgent } from "./agent-api.js";
 import { CREDIT_PREVIEW_PATH, creditPage, creditPreview } from "./credit-page.js";
 import { type DB, schemaVersion } from "./db.js";
 import { BadRequest } from "./body.js";
-import { editingPage } from "./editing.js";
+import { editingPage, startEditor, START_PATH, TYPORA_SCRIPT_PATH, typoraScript } from "./editing.js";
 import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
 import { type Page, readingPage } from "./pages.js";
 import { type Provenance, PROVENANCE_ELEMENT_PATH, provenanceAt } from "./provenance.js";
@@ -12,6 +12,7 @@ import { FINISHED_SCRIPT_PATH, finishedScript, publishingPage } from "./publishi
 import { reviewPage } from "./reviewing.js";
 import type { Settings } from "./settings.js";
 import { type SignIn, signInFirst, signInPage } from "./sign-in.js";
+import { answerWorking, WORKING_API } from "./working.js";
 
 /** What tools/deploy.mjs wrote about this release; null when run from a checkout. */
 export interface Release {
@@ -80,6 +81,11 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
       return sendJson(req, res, status, body);
     }
 
+    if (path.startsWith(WORKING_API)) {
+      const { status, body } = await answerWorking(db, req, url);
+      return sendJson(req, res, status, body);
+    }
+
     const sendPage = (page: Page) =>
       send(req, res, page.status, "html", page.body, { ...(page.location && { location: page.location }), ...(page.cache && { "cache-control": page.cache }), ...(page.cookie && { "set-cookie": page.cookie }) });
     const signing = await signInPage(site, signIn, req, url);
@@ -99,12 +105,17 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
       const { status, body } = await creditPreview(provenance, person, req);
       return sendJson(req, res, status, body);
     }
+    if (path === START_PATH && req.method === "POST") {
+      const { status, body } = await startEditor(db, req);
+      return sendJson(req, res, status, body);
+    }
     if (!reading) return wrongMethod();
     if (path === PROVENANCE_ELEMENT_PATH) {
       const script = await provenance?.element();
       return script ? send(req, res, 200, "script", script) : sendJson(req, res, 502, { error: "provenance-mcp can't be reached right now." });
     }
     if (path === FINISHED_SCRIPT_PATH) return send(req, res, 200, "script", finishedScript());
+    if (path === TYPORA_SCRIPT_PATH) return send(req, res, 200, "script", typoraScript());
     if (path === ELEMENT_PATH) {
       const got = await iasp.element();
       return "answer" in got ? send(req, res, 200, "script", got.answer) : sendJson(req, res, 502, { error: got.problem });
