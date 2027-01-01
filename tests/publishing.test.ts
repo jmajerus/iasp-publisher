@@ -173,6 +173,21 @@ describe("recording what Ghost has", () => {
     expect(place("Ghost").changed).toEqual([]);
   });
 
+  it("says what couldn't be compared, instead of that it is the same", async () => {
+    approve(first, { ...draft(1), details: null });
+    iasp.post.mockResolvedValue(live(1));
+    expect((await ghost()).status).toBe(303);
+    expect(place("Ghost")).toMatchObject({ state: "current", changed: [], unchecked: ["title", "excerpt", "tags"] });
+    expect((await get(PAGE)).text).toContain("isn't known: title, excerpt, tags.");
+    recordReview(db, "tides", first, draft(1), ana);
+    await ghost();
+    expect(place("Ghost")).toMatchObject({ changed: [], unchecked: [] });
+    iasp.post.mockResolvedValue(live(1, { tags: undefined, body_sha256: sha(9) }));
+    await ghost();
+    expect(place("Ghost")).toMatchObject({ changed: ["text"], unchecked: ["title", "excerpt", "tags"] });
+    expect(count()).toBe(3);
+  });
+
   it("knows an earlier version by its text, and one that nobody approved", async () => {
     approve(first, draft(1));
     const second = save("# Tides 2\n", first);
@@ -200,7 +215,7 @@ describe("recording what Ghost has", () => {
     approve(first, draft(1));
     iasp.post.mockResolvedValue(live(1));
     await ghost();
-    for (const got of [{ problem: "Down." }, { answer: {} }, { answer: { status: "odd" } }, live(1, { url: undefined }), live(1, { url: "javascript:x" })]) {
+    for (const got of [{ problem: "Down." }, { answer: {} }, { answer: { status: "odd" } }, live(1, { url: undefined }), live(1, { body_sha256: undefined }), live(1, { url: "javascript:x" })]) {
       iasp.post.mockResolvedValue(got);
       const answer = await ghost();
       expect([answer.status, answer.text.includes("Nothing was recorded.")], JSON.stringify(got)).toEqual([409, true]);

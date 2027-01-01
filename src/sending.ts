@@ -65,12 +65,14 @@ export async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: stri
   return null;
 }
 
-/** What someone changed in Ghost after a version was sent there, by what a save writes. */
-export function changedInPost(now: GhostPost, sent: GhostDraft): { changed: string[]; detailsKnown: boolean } {
+const DETAILS = ["title", "excerpt", "tags"] as const;
+
+/** What someone changed in Ghost after a version was sent there, by what a save writes; and what of that can't be compared. */
+export function changedInPost(now: GhostPost, sent: GhostDraft): { changed: string[]; unchecked: string[] } {
   const [is, was] = [ghostDetails(now), sent.details];
   const changed: string[] = now.body_sha256 === sent.rendered_sha256 ? [] : ["text"];
-  if (is && was) changed.push(...(["title", "excerpt", "tags"] as const).filter((k) => JSON.stringify(is[k]) !== JSON.stringify(was[k])));
-  return { changed, detailsKnown: Boolean(is && was) };
+  if (!is || !was) return { changed, unchecked: [...DETAILS] };
+  return { changed: [...changed, ...DETAILS.filter((k) => JSON.stringify(is[k]) !== JSON.stringify(was[k]))], unchecked: [] };
 }
 
 /** Why an agent's save may not replace the draft, or null when it may: what someone changed in Ghost would be lost. */
@@ -78,9 +80,9 @@ async function editedInGhost(iasp: Iasp, draft: GhostDraft): Promise<string | nu
   const got = await iasp.post(draft.id);
   if ("problem" in got) return `Whether someone edited the draft in Ghost can't be checked. ${got.problem}`;
   if (got.answer.outcome === "not in Ghost") return null;
-  const { changed, detailsKnown } = changedInPost(got.answer, draft);
+  const { changed, unchecked } = changedInPost(got.answer, draft);
   const ask = "Ask a person to look: they can put the edit into the source, or send the piece themselves from its review page.";
-  if (!detailsKnown) return `Whether someone edited the draft in Ghost can't be checked: its title, excerpt and tags aren't known. ${ask}`;
+  if (unchecked.length) return `Whether someone edited the draft in Ghost can't be checked: its ${unchecked.join(", ")} aren't known. ${ask}`;
   return changed.length ? `Someone may have edited the draft in Ghost since it was sent (${changed.join(", ")}), and sending could replace that. ${ask}` : null;
 }
 

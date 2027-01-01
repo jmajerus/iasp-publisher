@@ -17,6 +17,8 @@ interface Publication {
   url: string | null;
   /** What was changed in Ghost after the version was sent, such as `text`. */
   changed: string[];
+  /** What of that couldn't be compared, so that a change there isn't known. */
+  unchecked: string[];
   recorded_by: string;
   recorded_at: string;
 }
@@ -33,6 +35,7 @@ export interface Place {
   version: string | null;
   url: string | null;
   changed: string[];
+  unchecked: string[];
   /** The record this is from; null when there is none. A form sends it back, to show what the person saw. */
   record: number | null;
   recorded_by: string | null;
@@ -44,9 +47,12 @@ export interface Place {
 /** A piece's records, the earliest first. */
 export const listPublications = (db: DB, piece: string): Publication[] =>
   db
-    .prepare("SELECT id, destination, version, url, changed, recorded_by, recorded_at FROM publications WHERE piece = ? ORDER BY id")
+    .prepare("SELECT id, destination, version, url, changed, unchecked, recorded_by, recorded_at FROM publications WHERE piece = ? ORDER BY id")
     .all(piece)
-    .map((row) => ({ ...(row as Publication), changed: JSON.parse((row as { changed: string }).changed) as string[] }));
+    .map((row) => {
+      const { changed, unchecked } = row as { changed: string; unchecked: string };
+      return { ...(row as Publication), changed: JSON.parse(changed) as string[], unchecked: JSON.parse(unchecked) as string[] };
+    });
 
 /**
  * Where the piece stands in each of the site's destinations, and in any other where it still is. Its main address is in
@@ -69,7 +75,7 @@ export function placesOf(db: DB, piece: string, destinations: readonly string[],
     const r = last.get(destination);
     const version = r?.version ?? null;
     const state = version === null ? "not published" : version === approved ? "current" : wasApproved.has(version) ? "behind" : "not approved";
-    return { destination, state, version, url: r?.url ?? null, changed: r?.changed ?? [], record: r?.id ?? null, recorded_by: r?.recorded_by ?? null, recorded_at: r?.recorded_at ?? null, main: destination === main };
+    return { destination, state, version, url: r?.url ?? null, changed: r?.changed ?? [], unchecked: r?.unchecked ?? [], record: r?.id ?? null, recorded_by: r?.recorded_by ?? null, recorded_at: r?.recorded_at ?? null, main: destination === main };
   });
 }
 
@@ -82,7 +88,7 @@ export const behindSomewhere = (db: DB): { piece: string; places: Place[] }[] =>
     .filter(({ places }) => places.length > 0);
 
 /** What is at a destination, or null when it was taken down. */
-export type WhatIsThere = { version: string; url: string; changed?: string[] } | null;
+export type WhatIsThere = { version: string; url: string; changed?: string[]; unchecked?: string[] } | null;
 
 /**
  * Record what is at a destination. Recording what stands already does nothing. `seen` is the last record that the
@@ -92,11 +98,11 @@ export function recordPublication(db: DB, piece: string, destination: string, th
   return db
     .transaction((): boolean => {
       const last = listPublications(db, piece).filter((r) => r.destination === destination).at(-1);
-      const now = JSON.stringify([there?.version ?? null, there?.url ?? null, there?.changed ?? []]);
-      if (now === JSON.stringify([last?.version ?? null, last?.url ?? null, last?.changed ?? []])) return true;
+      const facts = (r: WhatIsThere | Publication | undefined) => JSON.stringify([r?.version ?? null, r?.url ?? null, r?.changed ?? [], r?.unchecked ?? []]);
+      if (facts(there) === facts(last)) return true;
       if (seen !== undefined && seen !== (last?.id ?? null)) return false;
-      db.prepare("INSERT INTO publications (piece, destination, version, url, changed, recorded_by, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-        piece, destination, there?.version ?? null, there?.url ?? null, JSON.stringify(there?.changed ?? []), by, new Date().toISOString(),
+      db.prepare("INSERT INTO publications (piece, destination, version, url, changed, unchecked, recorded_by, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+        piece, destination, there?.version ?? null, there?.url ?? null, JSON.stringify(there?.changed ?? []), JSON.stringify(there?.unchecked ?? []), by, new Date().toISOString(),
       );
       return true;
     })

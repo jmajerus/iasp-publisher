@@ -104,6 +104,7 @@ export const MIGRATIONS: readonly string[] = [
     version TEXT,
     url TEXT CHECK ((url IS NULL) = (version IS NULL)),
     changed TEXT NOT NULL CHECK (json_valid(changed)),
+    unchecked TEXT NOT NULL CHECK (json_valid(unchecked)),
     recorded_by TEXT NOT NULL,
     recorded_at TEXT NOT NULL,
     FOREIGN KEY (piece, version) REFERENCES versions (piece, version)

@@ -32,6 +32,7 @@ function placeView(db: DB, piece: string, p: Place, approved: FullVersion | null
 <p><strong>${STATES[p.state]}.</strong> ${p.version !== null && html`It has ${versionLink(db, piece, p.version)}, at <a href="${p.url}" target="_blank" rel="noreferrer">${p.url}</a>. <span class="quiet">${p.recorded_by} recorded it, ${when(p.recorded_at!)}.</span>`}</p>
 ${p.state === "behind" && approved && html`<p><a href="${address(piece, "changes", { version: approved.version, from: p.version! })}">What changed since in the approved version</a></p>`}
 ${p.changed.length > 0 && problem(`This was changed in Ghost after it was sent: ${p.changed.join(", ")}.`)}
+${p.unchecked.length > 0 && problem(`Whether this was changed in Ghost after it was sent isn't known: ${p.unchecked.join(", ")}. Look at the post.`)}
 ${p.version !== null && (p.main ? html`<p>This is the piece's main address.</p>` : html`<form method="post">${seen}<p><button name="do" value="main">Make this the main address</button></p></form>`)}
 ${
   !inSettings
@@ -63,7 +64,7 @@ ${
   records.length > 0 &&
   html`<h2>What was recorded</h2>
 <table><thead><tr><th>Place</th><th>What</th><th>Recorded</th></tr></thead>
-<tbody>${records.map((r) => html`<tr><td>${r.destination}</td><td>${r.version === null ? "Taken down" : html`${versionLink(db, piece, r.version)}<br>${r.url}${r.changed.length > 0 && html`<br>Changed there: ${r.changed.join(", ")}`}`}</td><td>${when(r.recorded_at)}<br><span class="quiet">${r.recorded_by}</span></td></tr>`)}</tbody></table>`
+<tbody>${records.map((r) => html`<tr><td>${r.destination}</td><td>${r.version === null ? "Taken down" : html`${versionLink(db, piece, r.version)}<br>${r.url}${r.changed.length > 0 && html`<br>Changed there: ${r.changed.join(", ")}`}${r.unchecked.length > 0 && html`<br>Not compared: ${r.unchecked.join(", ")}`}`}</td><td>${when(r.recorded_at)}<br><span class="quiet">${r.recorded_by}</span></td></tr>`)}</tbody></table>`
 }`;
 }
 
@@ -77,9 +78,11 @@ async function recordGhost(db: DB, iasp: Iasp, piece: string, person: string): P
   const post = got.answer;
   if (post.status === "published") {
     if (!isLink(post.url)) return "Nothing was recorded. Ghost says that the post is published, but not where.";
-    // The post has what was sent last, unless someone put an earlier text back.
+    // Null is an answer: the body isn't the one card that a save makes, so someone changed it in Ghost.
+    if (post.body_sha256 === undefined) return "Nothing was recorded. iasp-mcp's answer has no fingerprint of the post's text, which says which version it is.";
+    // A save replaces the whole body. So a text that none of them sent is a changed copy of the last one.
     const match = sent.find((s) => s.ghost.id === latest.id && s.ghost.rendered_sha256 === post.body_sha256) ?? sent[0];
-    recordPublication(db, piece, GHOST, { version: match.version, url: post.url, changed: changedInPost(post, match.ghost).changed }, person);
+    recordPublication(db, piece, GHOST, { version: match.version, url: post.url, ...changedInPost(post, match.ghost) }, person);
     return null;
   }
   const gone = post.outcome === "not in Ghost";

@@ -95,7 +95,7 @@ A site's settings name its places: `GHOST_DRAFTS=on` is the Ghost site, and `PUB
 | Behind | An earlier approved version is there. The list of pieces shows these too |
 | Published without approval | Someone published a draft in Ghost that nobody had approved here |
 
-**In Ghost**, publish, update or unpublish the post yourself, then press **Record what Ghost has**. The app reads the post and records its address and which version it is. If its text, title, excerpt or tags were changed in Ghost after it was sent, the page says so. Sending a new version to an unpublished post records that it was taken down.
+**In Ghost**, publish, update or unpublish the post yourself, then press **Record what Ghost has**. The app reads the post and records its address and which version it is. If its text, title, excerpt or tags were changed in Ghost after it was sent, or can't be compared, the page says so. Sending a new version to an unpublished post records that it was taken down.
 
 **By hand**, copy the finished text, paste it into the other place's editor, publish it, and give the app its address. Only an approved version can be recorded. The app can't see what is there: if you take it down or change its address, record that.
 
