@@ -1,3 +1,5 @@
+import { GHOST } from "./publications.js";
+
 /** One instance's settings, from its environment. See .env.example. */
 export interface Settings {
   /** The instance's name, such as `essays`. */
@@ -19,7 +21,12 @@ export interface Settings {
   provenanceMcp: string | null;
   /** Whether sending a piece for review makes a draft on the Ghost site that iasp-mcp is set up for. */
   ghostDrafts: boolean;
+  /** The places where a person publishes by hand, such as `Substack`, by the names that the pages show. */
+  byHand: string[];
 }
+
+/** Where this site's pieces go. */
+export const destinationsOf = ({ ghostDrafts, byHand }: Pick<Settings, "ghostDrafts" | "byHand">): string[] => [...(ghostDrafts ? [GHOST] : []), ...byHand];
 
 export class SettingsError extends Error {}
 
@@ -69,6 +76,12 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   if (drafts !== "on" && drafts !== "off") problems.push("GHOST_DRAFTS: 'on' or 'off'.");
   if (drafts === "on" && !value("IASP_MCP_URL")) problems.push("GHOST_DRAFTS: iasp-mcp makes the drafts, so this needs IASP_MCP_URL.");
 
+  const byHand = value("PUBLISHER_BY_HAND").split(",").map((t) => t.trim()).filter(Boolean);
+  const folded = byHand.map((t) => t.toLowerCase());
+  if (byHand.some((t) => t.length > 50 || /\p{Cc}/u.test(t))) problems.push("PUBLISHER_BY_HAND: a place's name has 50 characters at most, all on one line.");
+  else if (new Set(folded).size < folded.length) problems.push("PUBLISHER_BY_HAND: it names a place twice.");
+  else if (folded.includes(GHOST.toLowerCase())) problems.push("PUBLISHER_BY_HAND: 'Ghost' is for the site that GHOST_DRAFTS uses. Name another one otherwise, such as 'Ghost newsletter'.");
+
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on" };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on", byHand };
 }

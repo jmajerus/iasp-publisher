@@ -8,6 +8,7 @@ import { editingPage } from "./editing.js";
 import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
 import { type Page, readingPage } from "./pages.js";
 import { type Provenance, PROVENANCE_ELEMENT_PATH, provenanceAt } from "./provenance.js";
+import { FINISHED_SCRIPT_PATH, finishedScript, publishingPage } from "./publishing.js";
 import { reviewPage } from "./reviewing.js";
 import type { Settings } from "./settings.js";
 import { type SignIn, signInFirst, signInPage } from "./sign-in.js";
@@ -57,7 +58,7 @@ function health(db: DB, site: string): { status: number; body: object } {
   }
 }
 
-export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "provenanceMcp" | "ghostDrafts">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp), provenance: Provenance | null = provenanceAt(settings.provenanceMcp)): http.Server {
+export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey" | "targets" | "iaspMcp" | "provenanceMcp" | "ghostDrafts" | "byHand">, signIn: SignIn, iasp: Iasp = iaspAt(settings.iaspMcp), provenance: Provenance | null = provenanceAt(settings.provenanceMcp)): http.Server {
   const { site } = settings;
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const target = req.url ?? "/";
@@ -90,7 +91,8 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
       const form =
         (await editingPage(db, settings, person, iasp, req, url)) ??
         (await creditPage(db, settings, person, provenance, req, url)) ??
-        (await reviewPage(db, settings, person, iasp, provenance, req, url));
+        (await reviewPage(db, settings, person, iasp, provenance, req, url)) ??
+        (await publishingPage(db, settings, person, iasp, req, url));
       if (form) return sendPage(form);
     }
     if (path === CREDIT_PREVIEW_PATH && req.method === "POST") {
@@ -102,6 +104,7 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
       const script = await provenance?.element();
       return script ? send(req, res, 200, "script", script) : sendJson(req, res, 502, { error: "provenance-mcp can't be reached right now." });
     }
+    if (path === FINISHED_SCRIPT_PATH) return send(req, res, 200, "script", finishedScript());
     if (path === ELEMENT_PATH) {
       const got = await iasp.element();
       return "answer" in got ? send(req, res, 200, "script", got.answer) : sendJson(req, res, 502, { error: got.problem });

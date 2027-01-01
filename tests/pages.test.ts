@@ -47,7 +47,7 @@ beforeEach(async () => {
   db = openDb(":memory:");
   person = "Ana";
   for (const f of Object.values(iasp)) f.mockReset().mockResolvedValue({ problem: "iasp-mcp can't be reached right now." });
-  base = await listen(createServer(db, { site: "essay", agentKey: null, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => person), iasp));
+  base = await listen(createServer(db, { site: "essay", agentKey: null, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [] }, signedInAs(() => person), iasp));
 });
 
 describe("the list", () => {

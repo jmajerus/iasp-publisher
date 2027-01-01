@@ -4,10 +4,11 @@ import { BadRequest, readBody, sameText } from "./body.js";
 import { CLIENT, saveForAgent } from "./crediting.js";
 import type { DB } from "./db.js";
 import type { Iasp } from "./iasp.js";
+import { placesOf } from "./publications.js";
 import { approvedVersion, listReviews, requestedChanges, stateOf } from "./reviews.js";
 import type { Provenance } from "./provenance.js";
 import { sendForAgent } from "./sending.js";
-import type { Settings } from "./settings.js";
+import { destinationsOf, type Settings } from "./settings.js";
 import { currentVersion, getVersion, listPieces, listVersions, SaveError } from "./pieces.js";
 
 /**
@@ -77,7 +78,7 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 const SAVE_STATUS = { saved: 201, unchanged: 200, stale: 409, "bad-changes": 422 } as const;
 const SEND_STATUS = { sent: 201, "in-review": 200, approved: 200, stale: 409, "changes-requested": 409, errors: 422, "not-sent": 409 } as const;
 
-export async function answerAgent(db: DB, { site, agentKey: key, targets, ghostDrafts }: Pick<Settings, "site" | "agentKey" | "targets" | "ghostDrafts">, iasp: Iasp, provenance: Provenance | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
+export async function answerAgent(db: DB, { site, agentKey: key, targets, ghostDrafts, byHand }: Pick<Settings, "site" | "agentKey" | "targets" | "ghostDrafts" | "byHand">, iasp: Iasp, provenance: Provenance | null, req: http.IncomingMessage, url: URL): Promise<Answer> {
   // One answer for every reason, so that it helps nobody who is guessing.
   if (!key || !hasKey(req, key)) return refusal(401, "This address is for iasp-mcp, with this site's key.");
   const address = /^pieces(?:\/([^/]+)(?:\/(versions|review))?)?$/.exec(url.pathname.slice(AGENT_API.length));
@@ -105,7 +106,8 @@ export async function answerAgent(db: DB, { site, agentKey: key, targets, ghostD
       if (!found) return refusal(404, `'${name}' has no version '${version}'.`);
       const reviews = listReviews(db, name);
       const review = { state: stateOf(current.version, reviews), approved_version: approvedVersion(reviews), changes_requested: requestedChanges(reviews) };
-      return { status: 200, body: { site, name, current_version: current.version, review, ...found } };
+      const published = placesOf(db, name, destinationsOf({ ghostDrafts, byHand }), reviews).map(({ destination, state, version, url, main }) => ({ destination, state, version, url, main }));
+      return { status: 200, body: { site, name, current_version: current.version, review, published, ...found } };
     }
     if (req.method === "POST" && name && !part) {
       const { saved_by, client, ...request } = parsed(SAVE, await readJson(req));

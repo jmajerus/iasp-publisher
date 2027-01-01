@@ -2,7 +2,7 @@
 
 Keeps essays or blog posts written in [IASP](https://github.com/jmajerus/iasp) Markdown, and takes them through review to where they are published. AI agents and people write; only a person approves and publishes.
 
-**Status:** in progress. Pieces can be written, credited and approved. The only place it can send one so far is a Ghost draft, and it doesn't publish yet.
+**Status:** in progress. Pieces can be written, credited and approved. It records where each one is public, and a person does the publishing: in Ghost, or by pasting the finished text elsewhere. The app can't publish to Ghost itself yet.
 
 The design is in [iasp-mcp](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-and-resolved-document.md#essays-and-blog-posts-the-publishing-app). Each site has its own instance of this app, in its own container, with its own settings and SQLite database. Checking, previewing and comparing are done by iasp-mcp, which stores no documents.
 
@@ -51,6 +51,8 @@ You sign in once in each browser, with the site's key (`PUBLISHER_ADMIN_KEY`). A
 | `/new`, `/pieces/<name>/edit` | A form to start or change a piece, its target and its citation settings. It can check and preview the text without saving |
 | `/pieces/<name>/credit` | Who is credited, for a person to change |
 | `/pieces/<name>/review` | Where the piece stands, and a person's decision about it |
+| `/pieces/<name>/publishing` | [Where the piece is public](#publishing), and which version is there |
+| `/pieces/<name>/publishing/text` | The finished text of an approved version, to copy |
 
 The three for reading a piece take `?version=` for an earlier version.
 
@@ -75,12 +77,33 @@ The credit page shows [provenance-mcp's `<provenance-editor>`](https://github.co
 
 1. **A person or an [agent](#sending-for-review) sends the current version for review.** With `GHOST_DRAFTS=on`, iasp-mcp renders it into a Ghost draft. That draft is what gets reviewed.
 2. **A person approves it, or says what should change.** The list has a section for everything that waits.
-3. **An approved piece is published in Ghost, by a person.** The app doesn't publish yet.
+3. **A person [publishes](#publishing) what was approved.**
 
 - **An approval is of what the person saw.** It is refused when a newer version was saved, when the piece was sent again, or when someone edited the draft in Ghost. If iasp-mcp can't say whether the draft was edited, it is refused too.
 - **The first send never writes over a post that is there.** It makes a new draft, or names the post it found. If that post is this piece's own, give its id in the form: it is used only when its tag in Ghost (`#cc-<kind>-<id>`) is that of the piece's target, and no other piece was sent to it or ever had that target. Later sends go to the same post, and take off the tags of what the piece was for before.
 - **A published post isn't touched.** iasp-mcp refuses, and says to unpublish it in Ghost first.
 - **Reviews and decisions are only added to**, like versions. Which version is approved follows from them.
+
+## Publishing
+
+A site's settings name its places: `GHOST_DRAFTS=on` is the Ghost site, and `PUBLISHER_BY_HAND` lists those where you publish by hand, such as Substack. For each, the publishing page shows which version is public and at what address:
+
+| State | Meaning |
+|---|---|
+| Not published | It isn't there, or was taken down |
+| Up to date | The approved version is there |
+| Behind | An earlier approved version is there. The list of pieces shows these too |
+| Published without approval | Someone published a draft in Ghost that nobody had approved here |
+
+**In Ghost**, publish, update or unpublish the post yourself, then press **Record what Ghost has**. The app reads the post and records its address and which version it is. If its text, title, excerpt or tags were changed in Ghost after it was sent, or can't be compared, the page says so. Sending a new version to an unpublished post records that it was taken down.
+
+**By hand**, copy the finished text, paste it into the other place's editor, publish it, and give the app its address. Only an approved version can be recorded. The app can't see what is there: if you take it down or change its address, record that.
+
+- **What is copied** is shown on the page. Most places drop a page's style, so boxes become quotations under their name (`Warning`, `Sidebar`). The title is left out, since most places have a field for it, and links between notes and text become plain text. Check the images, as some places drop pasted ones.
+- **A piece has one main address**, for search engines and citations. It is the first place where it was published, unless you choose another. Where another place has a setting for the original (canonical) address, give it that one.
+- **These records are only added to**, like versions. Agents can read where a piece is published (`published`), and can't change it.
+
+[`assets/finished.js`](assets/finished.js) makes the text that is copied. It runs in the browser, on iasp-mcp's preview.
 
 ## Agents
 

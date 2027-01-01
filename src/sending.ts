@@ -1,7 +1,8 @@
 import { waitingCredits } from "./crediting.js";
 import type { DB } from "./db.js";
-import { ghostDetails, type Iasp, type Issue } from "./iasp.js";
+import { ghostDetails, type GhostPost, type Iasp, type Issue } from "./iasp.js";
 import { currentVersion, formerTargets, type FullVersion, getVersion, type Saver } from "./pieces.js";
+import { GHOST, placesOf, recordPublication } from "./publications.js";
 import { type GhostDraft, listReviews, otherPieceOf, recordReview, requestedChanges, stateOf } from "./reviews.js";
 
 /** Sending a piece for review, by a person on the review page or by an agent. Deciding is only in reviewing.ts. */
@@ -55,8 +56,23 @@ export async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: stri
   if (trouble) return `It wasn't sent. ${trouble}`;
   const got = await iasp.saveDraft(v, known ?? named, notFor);
   if ("problem" in got) return `It wasn't sent. ${got.problem}`;
-  recordReview(db, piece, version, got.answer, sender);
+  const draft = got.answer;
+  db.transaction(() => {
+    recordReview(db, piece, version, draft, sender);
+    // iasp-mcp saves to a draft only, so someone unpublished the post since it was recorded as public.
+    if (placesOf(db, piece, []).some((p) => p.destination === GHOST)) recordPublication(db, piece, GHOST, null, sender.name);
+  }).immediate();
   return null;
+}
+
+const DETAILS = ["title", "excerpt", "tags"] as const;
+
+/** What someone changed in Ghost after a version was sent there, by what a save writes; and what of that can't be compared. */
+export function changedInPost(now: GhostPost, sent: GhostDraft): { changed: string[]; unchecked: string[] } {
+  const [is, was] = [ghostDetails(now), sent.details];
+  const changed: string[] = now.body_sha256 === sent.rendered_sha256 ? [] : ["text"];
+  if (!is || !was) return { changed, unchecked: [...DETAILS] };
+  return { changed: [...changed, ...DETAILS.filter((k) => JSON.stringify(is[k]) !== JSON.stringify(was[k]))], unchecked: [] };
 }
 
 /** Why an agent's save may not replace the draft, or null when it may: what someone changed in Ghost would be lost. */
@@ -64,14 +80,9 @@ async function editedInGhost(iasp: Iasp, draft: GhostDraft): Promise<string | nu
   const got = await iasp.post(draft.id);
   if ("problem" in got) return `Whether someone edited the draft in Ghost can't be checked. ${got.problem}`;
   if (got.answer.outcome === "not in Ghost") return null;
-  const now = ghostDetails(got.answer);
-  const then = draft.details;
+  const { changed, unchecked } = changedInPost(got.answer, draft);
   const ask = "Ask a person to look: they can put the edit into the source, or send the piece themselves from its review page.";
-  if (!now || !then) return `Whether someone edited the draft in Ghost can't be checked: its title, excerpt and tags aren't known. ${ask}`;
-  const changed = [
-    got.answer.body_sha256 !== draft.rendered_sha256 && "text",
-    ...(["title", "excerpt", "tags"] as const).map((k) => JSON.stringify(now[k]) !== JSON.stringify(then[k]) && k),
-  ].filter(Boolean);
+  if (unchecked.length) return `Whether someone edited the draft in Ghost can't be checked: its ${unchecked.join(", ")} aren't known. ${ask}`;
   return changed.length ? `Someone may have edited the draft in Ghost since it was sent (${changed.join(", ")}), and sending could replace that. ${ask}` : null;
 }
 
