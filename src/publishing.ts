@@ -68,7 +68,7 @@ ${
   records.length > 0 &&
   html`<h2>What was recorded</h2>
 <table><thead><tr><th>Place</th><th>What</th><th>Recorded</th></tr></thead>
-<tbody>${records.map((r) => html`<tr><td>${r.destination}</td><td>${r.version === null ? "Taken down" : html`${versionLink(db, piece, r.version)}<br>${r.url}${r.changed.length > 0 && html`<br>Changed there: ${r.changed.join(", ")}`}${r.unchecked.length > 0 && html`<br>Not compared: ${r.unchecked.join(", ")}`}`}</td><td>${when(r.recorded_at)}<br><span class="quiet">${r.recorded_by}</span></td></tr>`)}</tbody></table>`
+<tbody>${records.map((r) => html`<tr><td>${r.destination}</td><td>${r.version === null ? "Taken down" : html`${versionLink(db, piece, r.version)}<br><span class="unspaced">${r.url}</span>${r.changed.length > 0 && html`<br>Changed there: ${r.changed.join(", ")}`}${r.unchecked.length > 0 && html`<br>Not compared: ${r.unchecked.join(", ")}`}`}</td><td>${when(r.recorded_at)}<br><span class="quiet">${r.recorded_by}</span></td></tr>`)}</tbody></table>`
 }`;
 }
 

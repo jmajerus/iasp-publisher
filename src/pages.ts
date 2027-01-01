@@ -26,10 +26,15 @@ const STYLE = new Html(`
   body { font: 1rem/1.5 system-ui, sans-serif; max-width: 56rem; margin: 0 auto; padding: 1rem 1rem 4rem; }
   header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; font-size: .9em; }
   h1 { line-height: 1.2; margin-bottom: .25rem; }
-  nav a { margin-right: 1rem; }
+  nav { display: flex; flex-wrap: wrap; gap: 0 1rem; }
   nav a[aria-current] { font-weight: 600; color: inherit; text-decoration: none; }
   table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
-  th, td { text-align: left; vertical-align: top; padding: .35rem .75rem .35rem 0; border-bottom: 1px solid #8884; overflow-wrap: anywhere; }
+  th, td { text-align: left; vertical-align: top; padding: .35rem .75rem .35rem 0; border-bottom: 1px solid #8884; }
+  /* Only what has no spaces may break anywhere. In a whole cell, that lets its column shrink until every word is split. */
+  .unspaced { overflow-wrap: anywhere; }
+  time, .whole { white-space: nowrap; }
+  main { overflow-wrap: break-word; }
+  @media (max-width: 40rem) { table { display: block; overflow-x: auto; } }
   .quiet { opacity: .75; font-size: .9em; }
   .problem { border-left: 4px solid #d97706; padding-left: .75rem; }
   .error { font-weight: 600; }
@@ -77,7 +82,7 @@ export const address = (name: string, view = "", query: Record<string, string> =
   return `/pieces/${name}${view && `/${view}`}${search && `?${search}`}`;
 };
 export const when = (iso: string) => html`<time datetime="${iso}">${iso.slice(0, 16).replace("T", " ")} UTC</time>`;
-export const versionLink = (db: DB, piece: string, version: string) => html`<a href="${address(piece, "", { version })}">version ${getVersion(db, piece, version)?.number}</a>`;
+export const versionLink = (db: DB, piece: string, version: string) => html`<a class="whole" href="${address(piece, "", { version })}">version ${getVersion(db, piece, version)?.number}</a>`;
 const by = ({ saved_by, saver_kind }: Pick<Version, "saved_by" | "saver_kind">) => html`${saved_by}${saver_kind === "agent" && !saved_by.startsWith("agent ") && " (agent)"}`;
 const target = (t: Target | null) => t && `${t.kind} ${t.id}`;
 export const problem = (text: string) => html`<p class="problem">${text}</p>`;
@@ -99,7 +104,7 @@ ${
   html`<h2>Awaiting review</h2>
 <table><tbody>${awaiting.map((r) => {
     const v = currentVersion(db, r.piece)!;
-    return html`<tr><td><a href="${address(r.piece, "review")}">${titleOf(v.source) ?? r.piece}</a></td><td>version ${v.number}</td><td>sent ${when(r.sent_at)} by ${r.sent_by}</td></tr>`;
+    return html`<tr><td><a href="${address(r.piece, "review")}">${titleOf(v.source) ?? r.piece}</a></td><td class="whole">version ${v.number}</td><td>sent ${when(r.sent_at)} by ${r.sent_by}</td></tr>`;
   })}</tbody></table>`
 }
 ${
@@ -172,7 +177,7 @@ ${numbered(v.source)}
 }
 
 const issueRow = (i: Issue, lines: string | null) =>
-  html`<tr><td>${typeof i.line === "number" && (lines === null ? `line ${i.line}` : html`<a href="${lines}#L${i.line}">line ${i.line}</a>`)}</td><td><span class="${i.severity === "error" && "error"}">${i.severity}</span></td><td>${i.message}${i.suggestion && html`<br><span class="quiet">${i.suggestion}</span>`}</td></tr>`;
+  html`<tr><td>${typeof i.line === "number" && (lines === null ? `line ${i.line}` : html`<a href="${lines}#L${i.line}">line ${i.line}</a>`)}</td><td><span class="${i.severity === "error" && "error"}">${i.severity}</span></td><td class="unspaced">${i.message}${i.suggestion && html`<br><span class="quiet">${i.suggestion}</span>`}</td></tr>`;
 
 /** What iasp-mcp finds in a source, and its preview. `lines` is a page that shows the source with line numbers. */
 export async function previewOf(iasp: Iasp, source: string, details: PreviewDetails, lines: string | null = null): Promise<Html> {
@@ -181,7 +186,7 @@ export async function previewOf(iasp: Iasp, source: string, details: PreviewDeta
 ${numbered(source)}`;
   const { html: document, issues, warnings } = got.answer;
   return html`<h2>Checks</h2>
-${issues.length || warnings.length ? html`<table><tbody>${issues.map((i) => issueRow(i, lines))}${warnings.map((w) => html`<tr><td></td><td>renderer</td><td>${String(w)}</td></tr>`)}</tbody></table>` : html`<p>Nothing to report.</p>`}
+${issues.length || warnings.length ? html`<table><tbody>${issues.map((i) => issueRow(i, lines))}${warnings.map((w) => html`<tr><td></td><td>renderer</td><td class="unspaced">${String(w)}</td></tr>`)}</tbody></table>` : html`<p>Nothing to report.</p>`}
 <h2>Preview</h2>
 <p class="quiet">This is what it says, with its notes, credit and images. The site it is published on has its own look.</p>
 <iframe sandbox="" title="Preview" srcdoc="${document}"></iframe>`;
