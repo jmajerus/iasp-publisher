@@ -4,8 +4,8 @@ import { creditWaiting, type Waiting, waitingCredits } from "./crediting.js";
 import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
 import type { Iasp } from "./iasp.js";
-import { address, heading, NOT_FOUND, type Page, page, problem, textarea, when } from "./pages.js";
-import { currentVersion, type FullVersion, getVersion, PIECE_NAME } from "./pieces.js";
+import { address, heading, NOT_FOUND, type Page, page, problem, textarea, versionLink, when } from "./pages.js";
+import { currentVersion, type FullVersion, PIECE_NAME } from "./pieces.js";
 import { approvedVersion, decide, listReviews, type Refusal, type Review, stateOf } from "./reviews.js";
 import type { Provenance } from "./provenance.js";
 import { inTurn, send } from "./sending.js";
@@ -23,8 +23,6 @@ const REFUSALS: Record<Refusal, string> = {
   "sent again": "It was sent again after you opened this page. Look at the newer draft.",
   decided: "Someone has decided about this already.",
 };
-
-const versionLink = (db: DB, piece: string, version: string) => html`<a href="${address(piece, "", { version })}">version ${getVersion(db, piece, version)?.number}</a>`;
 
 /** Why the draft in Ghost can't be approved, or null when it is still the one that was sent. */
 async function changedInGhost(iasp: Iasp, review: Review): Promise<string | null> {
@@ -47,7 +45,7 @@ function reviewView(db: DB, piece: string, v: FullVersion, reviews: Review[], wa
     "changed since approval": html`This version hasn't been sent for review. The approved one is ${approved && versionLink(db, piece, approved)}.`,
     "in review": html`This version waits for a decision. ${latest && html`${latest.sent_by} sent it, ${when(latest.sent_at)}.`}`,
     "changes requested": html`${latest?.decided_by} asked for changes, ${latest?.decided_at && when(latest.decided_at)}. They go into a new version.`,
-    approved: html`${latest?.decided_by} approved this version, ${latest?.decided_at && when(latest.decided_at)}.${latest?.ghost && " Publish it in Ghost."}`,
+    approved: html`${latest?.decided_by} approved this version, ${latest?.decided_at && when(latest.decided_at)}. Next comes <a href="${address(piece, "publishing")}">publishing it</a>.`,
   };
   const compare = approved && approved !== v.version ? html`<p><a href="${address(piece, "changes", { version: v.version, from: approved })}">What changed since the approved version</a></p>` : null;
   const draft = latest?.ghost;

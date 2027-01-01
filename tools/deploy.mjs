@@ -70,7 +70,7 @@ function deploy(host) {
     const release = { id, branch: git("rev-parse", "--abbrev-ref", "HEAD"), commit: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain") !== "" };
     writeFileSync(join(work, "release.json"), JSON.stringify(release));
     const archive = join(work, `${id}.tgz`);
-    run("tar", ["czf", archive, "-C", root, "dist", "deploy", "package.json", "package-lock.json", "-C", work, "release.json"]);
+    run("tar", ["czf", archive, "-C", root, "dist", "assets", "deploy", "package.json", "package-lock.json", "-C", work, "release.json"]);
     const sent = `/tmp/iasp-publisher-${id}.tgz`;
     run("scp", ["-q", ...SSH, archive, `${USER}@${host}:${sent}`]);
     asRoot(host, script("install.sh"), [id, sent]);

@@ -2,6 +2,7 @@ import type { DB } from "./db.js";
 import { Html, html } from "./html.js";
 import { ELEMENT_PATH, type Iasp, type Issue, type PreviewDetails } from "./iasp.js";
 import { currentVersion, type Details, type FullVersion, getVersion, listPieces, listVersions, PIECE_NAME, type Target, type Version } from "./pieces.js";
+import { behindSomewhere } from "./publications.js";
 import { awaitingReview, listReviews, stateOf } from "./reviews.js";
 import { titleOf } from "./title.js";
 
@@ -76,6 +77,7 @@ export const address = (name: string, view = "", query: Record<string, string> =
   return `/pieces/${name}${view && `/${view}`}${search && `?${search}`}`;
 };
 export const when = (iso: string) => html`<time datetime="${iso}">${iso.slice(0, 16).replace("T", " ")} UTC</time>`;
+export const versionLink = (db: DB, piece: string, version: string) => html`<a href="${address(piece, "", { version })}">version ${getVersion(db, piece, version)?.number}</a>`;
 const by = ({ saved_by, saver_kind }: Pick<Version, "saved_by" | "saver_kind">) => html`${saved_by}${saver_kind === "agent" && !saved_by.startsWith("agent ") && " (agent)"}`;
 const target = (t: Target | null) => t && `${t.kind} ${t.id}`;
 export const problem = (text: string) => html`<p class="problem">${text}</p>`;
@@ -86,6 +88,7 @@ function listPage(db: DB, site: string, search: URLSearchParams): { title: strin
   const offset = Number.isSafeInteger(asked) && asked > 0 ? asked : 0;
   const { total, pieces } = listPieces(db, { query, limit: PER_PAGE, offset });
   const awaiting = awaitingReview(db);
+  const behind = behindSomewhere(db);
   const part = (from: number) => `/?${new URLSearchParams({ ...(query && { query }), offset: String(from) })}`;
   return {
     title: site,
@@ -97,9 +100,14 @@ ${
 <table><tbody>${awaiting.map((r) => {
     const v = currentVersion(db, r.piece)!;
     return html`<tr><td><a href="${address(r.piece, "review")}">${titleOf(v.source) ?? r.piece}</a></td><td>version ${v.number}</td><td>sent ${when(r.sent_at)} by ${r.sent_by}</td></tr>`;
-  })}</tbody></table>
-<h2>All pieces</h2>`
+  })}</tbody></table>`
 }
+${
+  behind.length > 0 &&
+  html`<h2>Behind where published</h2>
+<table><tbody>${behind.map(({ piece, places }) => html`<tr><td><a href="${address(piece, "publishing")}">${titleOf(currentVersion(db, piece)!.source) ?? piece}</a></td><td>an earlier approved version is on ${places.map((p) => p.destination).join(", ")}</td></tr>`)}</tbody></table>`
+}
+${awaiting.length + behind.length > 0 && html`<h2>All pieces</h2>`}
 <form><label>Find in names and text: <input type="search" name="query" value="${query}" maxlength="200"></label> <button>Find</button></form>
 ${
   pieces.length
@@ -140,7 +148,7 @@ export function heading(piece: string, v: FullVersion, current: string, view: st
     ["", "Source", address(piece, "", query)],
     ["preview", "Preview and checks", address(piece, "preview", query)],
     ["changes", "Changes", address(piece, "changes", query)],
-    ...(v.version === current ? ([["edit", "Edit", address(piece, "edit")], ["credit", "Credit", address(piece, "credit")], ["review", "Review", address(piece, "review")]] as [string, string, string][]) : []),
+    ...(v.version === current ? ([["edit", "Edit", address(piece, "edit")], ["credit", "Credit", address(piece, "credit")], ["review", "Review", address(piece, "review")], ["publishing", "Publishing", address(piece, "publishing")]] as [string, string, string][]) : []),
   ];
   return html`<h1>${titleOf(v.source) ?? piece}</h1>
 <p class="quiet">${piece} · version ${v.number}${v.version === current ? " (current)" : html`, an earlier one (<a href="${address(piece)}">see the current one</a>)`} · saved ${when(v.saved_at)} by ${by(v)}</p>

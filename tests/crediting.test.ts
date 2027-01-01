@@ -37,7 +37,7 @@ const stamp = vi.fn<Provenance["stamp"]>(async (credit, client) => {
 });
 const others = { edit: async () => null, element: async () => null };
 const start = async (credits: boolean) =>
-  (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => person), iaspAt(null) as Iasp, credits ? { stamp, ...others } : null)));
+  (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [] }, signedInAs(() => person), iaspAt(null) as Iasp, credits ? { stamp, ...others } : null)));
 const save = async (body: object, client?: unknown) => {
   const res = await fetch(`http://127.0.0.1:${port}/api/agent/pieces/tides`, {
     method: "POST",

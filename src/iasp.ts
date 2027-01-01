@@ -26,6 +26,8 @@ export interface GhostPost {
   title?: string;
   custom_excerpt?: string | null;
   tags?: { name?: string }[];
+  /** The public address, once it is published. */
+  url?: string;
   body_sha256?: string | null;
 }
 /** What a save writes besides the body, or null when the answer doesn't say. */
@@ -59,6 +61,7 @@ const READ_TIMEOUT_MS = 10_000;
 /** Rendering, looking sources up and several calls to Ghost. */
 const DRAFT_TIMEOUT_MS = 90_000;
 
+export const isLink = (value: unknown): value is string => typeof value === "string" && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
@@ -113,7 +116,6 @@ export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
     console.error(`iasp-mcp's answer from ${name} isn't what this release knows.`);
     return { problem: "iasp-mcp's answer can't be read." };
   };
-  const isLink = (value: unknown) => typeof value === "string" && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
   const isDraft = (a: Record<string, unknown>) =>
     typeof a.id === "string" && typeof a.title === "string" && [a.preview_url, a.editor_url, a.url_when_published].every(isLink) && /^[0-9a-f]{64}$/.test(String(a.rendered_sha256)) && Array.isArray(a.warnings);
   const withStage = (stage: string | null) => (stage ? { stage } : {});

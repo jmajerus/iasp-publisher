@@ -29,7 +29,7 @@ let base: string;
 let person: string | null;
 let first: string;
 const start = async (by: Provenance | null) =>
-  (base = await listen(createServer(db, { site: "essay", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => person), iaspAt(null), by)));
+  (base = await listen(createServer(db, { site: "essay", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [] }, signedInAs(() => person), iaspAt(null), by)));
 const ask = async (path: string, init: RequestInit = {}) => {
   const res = await fetch(base + path, { redirect: "manual", ...init });
   return { status: res.status, headers: res.headers, text: (await res.text()).replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code))) };

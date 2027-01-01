@@ -38,7 +38,7 @@ const signedIn = { cookie: cookieOf(ADMIN_KEY) };
 
 beforeAll(async () => {
   db = openDb(":memory:");
-  server = createServer(db, { site: "essays", agentKey: AGENT_KEY, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, keySignIn(who));
+  server = createServer(db, { site: "essays", agentKey: AGENT_KEY, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [] }, keySignIn(who));
   base = await listen(server);
 });
 afterAll(() => {
@@ -145,7 +145,7 @@ describe("the server", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const closed = openDb(":memory:");
     closed.close();
-    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false }, signedInAs(() => "Ana"));
+    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [] }, signedInAs(() => "Ana"));
     const res = await fetch(`${await listen(broken)}/health`);
     expect([res.status, ((await res.json()) as { ok: boolean }).ok]).toEqual([503, false]);
     broken.close();
@@ -191,6 +191,7 @@ describe("settings", () => {
       iaspMcp: null,
       provenanceMcp: null,
       ghostDrafts: false,
+      byHand: [],
     });
     expect(readSettings({ ...ENV, IASP_MCP_URL: "http://iasp-mcp.localdomain:8000/" }).iaspMcp).toBe("http://iasp-mcp.localdomain:8000");
     expect(readSettings({ ...ENV, PUBLISHER_TARGETS: "catalogue, puzzle,catalogue" }).targets).toEqual(["catalogue", "puzzle"]);
@@ -214,6 +215,8 @@ describe("settings", () => {
     expect(complaints({ ...ENV, GHOST_DRAFTS: "yes" })).toEqual(["GHOST_DRAFTS"]);
     expect(complaints({ ...ENV, GHOST_DRAFTS: "on" })).toEqual(["GHOST_DRAFTS"]);
     expect(readSettings({ ...ENV, GHOST_DRAFTS: "on", IASP_MCP_URL: "http://iasp-mcp:8000" }).ghostDrafts).toBe(true);
+    for (const places of ["Substack, substack", "ghost", "x".repeat(51)]) expect(complaints({ ...ENV, PUBLISHER_BY_HAND: places }), places).toEqual(["PUBLISHER_BY_HAND"]);
+    expect(readSettings({ ...ENV, PUBLISHER_BY_HAND: "Substack, Ana's letter," }).byHand).toEqual(["Substack", "Ana's letter"]);
     for (const targets of ["Catalogue", "a b", "a:b"]) expect(complaints({ ...ENV, PUBLISHER_TARGETS: targets }), targets).toEqual(["PUBLISHER_TARGETS"]);
   });
 });

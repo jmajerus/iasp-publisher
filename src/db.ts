@@ -95,6 +95,45 @@ export const MIGRATIONS: readonly string[] = [
     FOREIGN KEY (piece, version) REFERENCES versions (piece, version)
   ) STRICT;
   `,
+  // What a person recorded about where a piece is public. A row without a version says that it was taken down there.
+  `
+  CREATE TABLE publications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece TEXT NOT NULL REFERENCES pieces (name),
+    destination TEXT NOT NULL,
+    version TEXT,
+    url TEXT CHECK ((url IS NULL) = (version IS NULL)),
+    changed TEXT NOT NULL CHECK (json_valid(changed)),
+    recorded_by TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    FOREIGN KEY (piece, version) REFERENCES versions (piece, version)
+  ) STRICT;
+  CREATE INDEX publications_of_a_piece ON publications (piece, id);
+
+  CREATE TABLE main_places (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece TEXT NOT NULL REFERENCES pieces (name),
+    destination TEXT NOT NULL,
+    chosen_by TEXT NOT NULL,
+    chosen_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX main_places_of_a_piece ON main_places (piece, id);
+
+  CREATE TRIGGER publications_never_change BEFORE UPDATE ON publications
+    BEGIN SELECT RAISE(ABORT, 'a publication never changes'); END;
+  CREATE TRIGGER publications_are_kept BEFORE DELETE ON publications
+    BEGIN SELECT RAISE(ABORT, 'a publication is never deleted'); END;
+  CREATE TRIGGER publications_are_not_replaced BEFORE INSERT ON publications
+    WHEN EXISTS (SELECT 1 FROM publications WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'a publication is never replaced'); END;
+  CREATE TRIGGER main_places_never_change BEFORE UPDATE ON main_places
+    BEGIN SELECT RAISE(ABORT, 'a chosen main place never changes'); END;
+  CREATE TRIGGER main_places_are_kept BEFORE DELETE ON main_places
+    BEGIN SELECT RAISE(ABORT, 'a chosen main place is never deleted'); END;
+  CREATE TRIGGER main_places_are_not_replaced BEFORE INSERT ON main_places
+    WHEN EXISTS (SELECT 1 FROM main_places WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'a chosen main place is never replaced'); END;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

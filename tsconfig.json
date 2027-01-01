@@ -8,7 +8,9 @@
     "rootDir": ".",
     "skipLibCheck": true,
     "sourceMap": true,
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "assets"]
 }
