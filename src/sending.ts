@@ -25,21 +25,25 @@ export async function inTurn<T>(piece: string, act: () => Promise<T>): Promise<T
 }
 
 /**
- * Why the post that a person named can't take this piece's text, or null when it can. A wrong id would replace another
- * draft. iasp-mcp tags a post with what its essay is for, so the post has to be tagged with this piece's target, and no
- * other piece here may have a claim to it.
+ * Why a post can't take this piece's text, or null when it can. A wrong id would replace another draft. iasp-mcp tags a
+ * post with what its essay is for, so the post has to be tagged with this piece's target, and no other piece here may
+ * have a claim to it.
  */
-async function notItsPost(db: DB, iasp: Iasp, piece: string, target: FullVersion["for"], id: string): Promise<string | null> {
+export function notItsPost(db: DB, piece: string, target: FullVersion["for"], id: string, post: GhostPost): string | null {
   if (!target) return "A piece that isn't for anything can't take over a post, as nothing shows that the post is its own.";
-  const got = await iasp.post(id);
-  if ("problem" in got) return `Whether that post is this piece's can't be checked. ${got.problem}`;
-  if (got.answer.outcome === "not in Ghost") return `Ghost has no post with the id ${id}.`;
   const its = `the ${target.kind} '${target.id}'`;
-  const tagged = got.answer.for;
+  const tagged = post.for;
   if (!Array.isArray(tagged)) return "Whether that post is this piece's can't be checked: iasp-mcp is older than this app needs.";
   if (!tagged.some((t) => t.kind === target.kind && t.id === target.id)) return `The post with the id ${id} isn't this piece's: it isn't tagged for ${its}.`;
   const other = otherPieceOf(db, piece, id, target);
   return other && `The post with the id ${id} may be of the piece '${other}', which was sent to it or was for ${its} before. If it isn't needed, delete it in Ghost, or else take off its tag for ${its}. Then send this piece without an id.`;
+}
+
+/** The same for the post that a person named, which has to be there. */
+async function notTheNamedPost(db: DB, iasp: Iasp, piece: string, target: FullVersion["for"], id: string): Promise<string | null> {
+  const got = await iasp.post(id);
+  if ("problem" in got) return `Whether that post is this piece's can't be checked. ${got.problem}`;
+  return got.answer.outcome === "not in Ghost" ? `Ghost has no post with the id ${id}.` : notItsPost(db, piece, target, id, got.answer);
 }
 
 /** What publishing the version in place of a public post would write, with what a person should know before they approve it. */
@@ -70,7 +74,7 @@ export async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: stri
   const known = listReviews(db, piece).find((r) => r.ghost)?.ghost?.id ?? null;
   const notFor = formerTargets(db, piece, v);
   const named = known === null && givenPost ? givenPost : null;
-  const trouble = named && (await notItsPost(db, iasp, piece, v.for, named));
+  const trouble = named && (await notTheNamedPost(db, iasp, piece, v.for, named));
   if (trouble) return `It wasn't sent. ${trouble}`;
   const post = known ?? named;
   const now = post !== null && iasp.live ? await iasp.post(post) : null;

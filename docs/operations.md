@@ -40,6 +40,36 @@ To copy the database by hand, while the app runs:
 sudo -u publisher sqlite3 /var/lib/iasp-publisher/publisher.db ".backup '/var/lib/iasp-publisher/copy.db'"
 ```
 
+## Copying pieces in
+
+`npm run import -- essay pieces.json` says what copying the pieces in that file would do. With `--apply` at the end, it copies them: all of them, or none if there is a problem with any. The instance goes on running.
+
+```json
+{
+  "from": "Concept Clusters",
+  "pieces": [
+    {
+      "name": "catalogue-tides",
+      "source": "---\ntitle: Tides\n---\n…",
+      "for": { "kind": "catalogue", "id": "tides" },
+      "stage": null,
+      "csl": null,
+      "bibtex_content": null,
+      "credit": { "contributors": [{ "name": "Claude" }] },
+      "ghost": { "post_id": "6b1344d9050d190e71c1ee7a", "rendered_sha256": "…" }
+    }
+  ]
+}
+```
+
+Only `name` and `source` are needed. `ghost` is for a piece that iasp-mcp made a Ghost post from: `rendered_sha256` is what it answered then.
+
+What Ghost has decides where a copy stands. If its post is public, the copy is approved and published, since a person published it. If the post is a draft, the copy waits for review. What is recorded says that it was copied, and from where.
+
+Doing it again brings the copies up to date, and leaves alone any that someone has worked on in the app since.
+
+In Concept Clusters, `npm run essays:copy` writes this file, and then compares each copy with its original.
+
 ## Files on a container
 
 | Path | What it is |

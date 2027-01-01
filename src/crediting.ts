@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DB } from "./db.js";
+import { type DB, tryOut } from "./db.js";
 import { currentVersion, type Details, type Saver, savePiece, type SaveRequest, type SaveResult, sourceAfter } from "./pieces.js";
 import type { Provenance } from "./provenance.js";
 
@@ -71,21 +71,6 @@ async function stampAll(provenance: Stamper, credit: Credit, clients: Client[]):
 }
 
 const settle = (db: DB, waiting: Waiting[]) => waiting.forEach(({ id }) => db.prepare("DELETE FROM waiting_credits WHERE id = ?").run(id));
-
-/** What a save would come to. Nothing of it is kept. */
-function tryOut(db: DB, save: () => SaveResult): SaveResult {
-  let result: SaveResult | undefined;
-  const undo = new Error("undo");
-  try {
-    db.transaction(() => {
-      result = save();
-      throw undo;
-    }).immediate();
-  } catch (error) {
-    if (error !== undo) throw error;
-  }
-  return result!;
-}
 
 /** Saves what an agent sent, with its part in the credit when the change earns one. */
 export async function saveForAgent(db: DB, provenance: Stamper | null, piece: string, request: Omit<SaveRequest, "credit">, name: string, client: Client, targets: readonly string[]): Promise<SaveResult> {
