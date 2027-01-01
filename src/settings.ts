@@ -13,6 +13,8 @@ export interface Settings {
   authorName: string;
   /** The key iasp-mcp shows when it passes on an agent's call; null when agents can't reach this instance. */
   agentKey: string | null;
+  /** Other applications that pass on what agents do, such as Concept Clusters, each with a key of its own. */
+  appKeys: { name: string; key: string }[];
   /** The kinds of thing that a piece can be for, such as `catalogue`. Empty when pieces are for nothing, as on a blog. */
   targets: string[];
   /** iasp-mcp's address, for previews, checks and comparisons; null leaves those out. */
@@ -56,6 +58,17 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   if (agentKey && !isKey(agentKey)) problems.push("PUBLISHER_AGENT_KEY: use 32 letters and digits or more, such as from 'openssl rand -hex 32'.");
   if (agentKey && agentKey === adminKey) problems.push("PUBLISHER_AGENT_KEY: use another key than PUBLISHER_ADMIN_KEY, or agents could act as you.");
 
+  const appKeys: Settings["appKeys"] = [];
+  for (const part of value("PUBLISHER_APP_KEYS").split(",").map((p) => p.trim()).filter(Boolean)) {
+    const [, name = "", key = ""] = /^([^=]*)=(.*)$/.exec(part) ?? [];
+    // The part itself isn't shown, because it has a key in it.
+    if (!name.trim() || name.trim().length > 50 || /\p{Cc}/u.test(name) || !isKey(key.trim())) problems.push("PUBLISHER_APP_KEYS: write each application as <name>=<key>, with commas between them. A key has 32 letters and digits or more, such as from 'openssl rand -hex 32'.");
+    else appKeys.push({ name: name.trim(), key: key.trim() });
+  }
+  if (new Set(appKeys.map(({ name }) => name.toLowerCase())).size < appKeys.length) problems.push("PUBLISHER_APP_KEYS: it names an application twice.");
+  const given = appKeys.map(({ key }) => key);
+  if (given.includes(adminKey) || (agentKey && given.includes(agentKey)) || new Set(given).size < given.length) problems.push("PUBLISHER_APP_KEYS: give each application a key that nothing else here has.");
+
   const targets = [...new Set(value("PUBLISHER_TARGETS").split(",").map((t) => t.trim()).filter(Boolean))];
   if (targets.some((t) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t))) problems.push("PUBLISHER_TARGETS: list what pieces can be for in lowercase letters, digits and hyphens, such as 'catalogue,puzzle'.");
 
@@ -80,7 +93,7 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
 
   const ghostPublishKey = value("GHOST_PUBLISH_KEY") || null;
   if (ghostPublishKey && !isKey(ghostPublishKey)) problems.push("GHOST_PUBLISH_KEY: use 32 letters and digits or more, the same as iasp-mcp has.");
-  if (ghostPublishKey && (ghostPublishKey === adminKey || ghostPublishKey === agentKey)) problems.push("GHOST_PUBLISH_KEY: use another key than the other two here.");
+  if (ghostPublishKey && [adminKey, agentKey, ...given].includes(ghostPublishKey)) problems.push("GHOST_PUBLISH_KEY: use another key than the others here.");
   if (ghostPublishKey && drafts !== "on") problems.push("GHOST_PUBLISH_KEY: what is published is a Ghost draft, so this needs GHOST_DRAFTS=on.");
 
   const byHand = value("PUBLISHER_BY_HAND").split(",").map((t) => t.trim()).filter(Boolean);
@@ -90,5 +103,5 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   else if (folded.includes(GHOST.toLowerCase())) problems.push("PUBLISHER_BY_HAND: 'Ghost' is for the site that GHOST_DRAFTS uses. Name another one otherwise, such as 'Ghost newsletter'.");
 
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on", ghostPublishKey, byHand };
+  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, appKeys, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on", ghostPublishKey, byHand };
 }

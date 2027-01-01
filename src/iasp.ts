@@ -26,6 +26,8 @@ export interface GhostPost {
   title?: string;
   custom_excerpt?: string | null;
   tags?: { name?: string }[];
+  /** What its tags say it was written for. Only iasp-mcp knows how a tag says that. */
+  for?: Target[];
   /** The public address, once it is published. */
   url?: string;
   /** Another one means that the post was changed in between. */

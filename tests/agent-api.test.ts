@@ -14,8 +14,8 @@ const servers: http.Server[] = [];
 let db: DB;
 let port: number;
 
-async function start(agentKey: string | null, targets = ["catalogue", "puzzle"]) {
-  const server = createServer(db, { site: "essay", agentKey, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [], ghostPublishKey: null }, signedInAs(() => null)).listen(0, "127.0.0.1");
+async function start(agentKey: string | null, targets = ["catalogue", "puzzle"], appKeys: { name: string; key: string }[] = []) {
+  const server = createServer(db, { site: "essay", agentKey, appKeys, targets, iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [], ghostPublishKey: null }, signedInAs(() => null)).listen(0, "127.0.0.1");
   servers.push(server);
   await once(server, "listening");
   return (server.address() as AddressInfo).port;
@@ -60,6 +60,22 @@ describe("who may call", () => {
       const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${KEY}` } });
       expect(res.status, path).toBe(401);
     }
+  });
+
+  it("lets an application in with its own key, and records that it came through it", async () => {
+    const to = await start(KEY, ["catalogue"], [{ name: "Other", key: "o".repeat(64) }, { name: "Concept Clusters", key: "c".repeat(64) }]);
+    const as = (key: string) => ({ authorization: `Bearer ${key.repeat(64)}` });
+    const first = await call("POST", "pieces/tides", { saved_by: "claude-code", base_version: null, source: "# Tides\n" }, as("c"), to);
+    expect([first.status, currentVersion(db, "tides")]).toMatchObject([201, { saved_by: "claude-code, through Concept Clusters", saver_kind: "agent" }]);
+    await call("POST", "pieces/tides", { saved_by: "claude-code", base_version: first.body.version, source: "# Tides 2\n" }, {}, to);
+    const { version, saved_by } = currentVersion(db, "tides")!;
+    expect(saved_by).toBe("claude-code");
+    await call("POST", "pieces/tides/review", { version, sent_by: "codex" }, as("c"), to);
+    // Without iasp-mcp there is no check, so nothing was sent. What matters is that the key was let in.
+    expect((await call("GET", "pieces/tides", undefined, as("o"), to)).status).toBe(200);
+    expect((await call("GET", "pieces", undefined, as("x"), to)).status).toBe(401);
+    // Its key is enough where iasp-mcp has none.
+    expect((await call("GET", "pieces", undefined, as("c"), await start(null, [], [{ name: "Concept Clusters", key: "c".repeat(64) }]))).status).toBe(200);
   });
 
   it("takes only a long key from the settings", () => {

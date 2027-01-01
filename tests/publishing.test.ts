@@ -28,7 +28,7 @@ let person: string | null;
 const iasp = { preview: vi.fn<Iasp["preview"]>(), compare: vi.fn<Iasp["compare"]>(), element: vi.fn<Iasp["element"]>(), saveDraft: vi.fn<Iasp["saveDraft"]>(), post: vi.fn<Iasp["post"]>() };
 
 const start = async (ghostDrafts: boolean, byHand: string[]) => {
-  const server = createServer(db, { site: "essay", agentKey: KEY, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts, ghostPublishKey: null, byHand }, signedInAs(() => person), iasp);
+  const server = createServer(db, { site: "essay", agentKey: KEY, appKeys: [], targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts, ghostPublishKey: null, byHand }, signedInAs(() => person), iasp);
   servers.push(server.listen(0, "127.0.0.1"));
   await once(server, "listening");
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -288,7 +288,7 @@ describe("who can record", () => {
     expect(count()).toBe(1);
     // An agent can read it.
     expect(JSON.parse((await get("/api/agent/pieces/tides", key)).text).published).toEqual([
-      { destination: "Ghost", state: "not published", version: null, url: null, main: false },
+      { destination: "Ghost", state: "not published", version: null, url: null, main: false, post_id: "p1" },
       { destination: "Substack", state: "current", version: first, url: "https://ana.substack.example/p/tides", main: true },
     ]);
   });

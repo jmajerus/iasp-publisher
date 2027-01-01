@@ -26,7 +26,7 @@ export async function inTurn<T>(piece: string, act: () => Promise<T>): Promise<T
 
 /**
  * Why the post that a person named can't take this piece's text, or null when it can. A wrong id would replace another
- * draft. iasp-mcp tags a post with what its essay is for, so the post has to have the tag of this piece's target, and no
+ * draft. iasp-mcp tags a post with what its essay is for, so the post has to be tagged with this piece's target, and no
  * other piece here may have a claim to it.
  */
 async function notItsPost(db: DB, iasp: Iasp, piece: string, target: FullVersion["for"], id: string): Promise<string | null> {
@@ -34,11 +34,12 @@ async function notItsPost(db: DB, iasp: Iasp, piece: string, target: FullVersion
   const got = await iasp.post(id);
   if ("problem" in got) return `Whether that post is this piece's can't be checked. ${got.problem}`;
   if (got.answer.outcome === "not in Ghost") return `Ghost has no post with the id ${id}.`;
-  const tag = `#cc-${target.kind}-${target.id}`;
-  const { tags } = got.answer;
-  if (!Array.isArray(tags) || !tags.some((t) => t?.name === tag)) return `The post with the id ${id} isn't this piece's: it doesn't have the tag ${tag}.`;
+  const its = `the ${target.kind} '${target.id}'`;
+  const tagged = got.answer.for;
+  if (!Array.isArray(tagged)) return "Whether that post is this piece's can't be checked: iasp-mcp is older than this app needs.";
+  if (!tagged.some((t) => t.kind === target.kind && t.id === target.id)) return `The post with the id ${id} isn't this piece's: it isn't tagged for ${its}.`;
   const other = otherPieceOf(db, piece, id, target);
-  return other && `The post with the id ${id} may be of the piece '${other}', which was sent to it or was for the ${target.kind} '${target.id}' before. If it isn't needed, delete it in Ghost, or else take the tag ${tag} off it. Then send this piece without an id.`;
+  return other && `The post with the id ${id} may be of the piece '${other}', which was sent to it or was for ${its} before. If it isn't needed, delete it in Ghost, or else take off its tag for ${its}. Then send this piece without an id.`;
 }
 
 /** What publishing the version in place of a public post would write, with what a person should know before they approve it. */
