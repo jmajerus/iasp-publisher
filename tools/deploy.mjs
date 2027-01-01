@@ -52,7 +52,7 @@ function deploy(host) {
   const id = `${new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomBytes(3).toString("hex")}`;
   const work = mkdtempSync(join(tmpdir(), "iasp-publisher-deploy-"));
   try {
-    const release = { id, branch: git("rev-parse", "--abbrev-ref", "HEAD"), commit: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain") !== "" };
+    const release = { id, at: new Date().toISOString(), branch: git("rev-parse", "--abbrev-ref", "HEAD"), commit: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain") !== "" };
     writeFileSync(join(work, "release.json"), JSON.stringify(release));
     const archive = join(work, `${id}.tgz`);
     run("tar", ["czf", archive, "-C", root, "dist", "assets", "deploy", "package.json", "package-lock.json", "-C", work, "release.json"]);

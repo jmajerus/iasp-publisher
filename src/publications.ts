@@ -79,6 +79,10 @@ export function placesOf(db: DB, piece: string, destinations: readonly string[],
   });
 }
 
+/** How many pieces are public somewhere, by the latest record for each place. */
+export const countPublished = (db: DB) =>
+  db.prepare("SELECT count(DISTINCT piece) FROM publications p WHERE version IS NOT NULL AND id = (SELECT max(id) FROM publications WHERE piece = p.piece AND destination = p.destination)").pluck().get() as number;
+
 export const wasApproved = (reviews: Review[], version: string) => reviews.some((r) => r.version === version && r.decision === "approved");
 
 /** The pieces that have a place with an earlier version than the approved one. */

@@ -166,7 +166,7 @@ With `PROVENANCE_MCP_URL` set, an agent that starts a piece or changes it substa
 
 [`.env.example`](.env.example) lists them. The server won't start until they are complete, and says everything that is missing.
 
-`/health` gives the instance's name, its release and its database schema. It answers without a sign-in to anyone who can reach the port.
+`/health` gives the instance's name, its release, its database schema and how many pieces are published. It answers without a sign-in to anyone who can reach the port. [authoring-ops-mcp](https://github.com/jmajerus/authoring-ops-mcp) reads it for its page of publishing instances.
 
 [Running an instance](docs/operations.md) covers setup, deploys, backups and restoring.
 

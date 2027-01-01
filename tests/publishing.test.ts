@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DB, openDb } from "../src/db.js";
 import type { GhostPost, Iasp } from "../src/iasp.js";
 import { savePiece } from "../src/pieces.js";
-import { chooseMain, listPublications, placesOf, recordPublication } from "../src/publications.js";
+import { chooseMain, countPublished, listPublications, placesOf, recordPublication } from "../src/publications.js";
 import { decide, type GhostDraft, listReviews, recordReview } from "../src/reviews.js";
 import { createServer } from "../src/server.js";
 import { signedInAs } from "./signed-in.js";
@@ -309,4 +309,17 @@ describe("who can record", () => {
     for (const path of ["/pieces/none/publishing", "/pieces/none/publishing/text", "/pieces/A/publishing"]) expect((await get(path)).status, path).toBe(404);
     expect(listReviews(db, "tides")).toEqual([]);
   });
+});
+
+it("counts the pieces that are public somewhere", () => {
+  const version = Object.fromEntries(["moons", "winds"].map((name) => [name, (savePiece(db, name, { base_version: null, source: "One." }, { name: "Ana", kind: "person" }) as { version: string }).version]));
+  const record = (piece: string, to: string, url: string | null) => recordPublication(db, piece, to, url === null ? null : { version: version[piece], url }, "Ana");
+  const before = countPublished(db);
+  record("moons", "A", "https://a.example/");
+  record("moons", "B", "https://b.example/");
+  record("winds", "A", "https://a.example/winds");
+  expect(countPublished(db)).toBe(before + 2);
+  record("winds", "A", null);
+  record("moons", "A", null);
+  expect(countPublished(db)).toBe(before + 1);
 });

@@ -8,6 +8,7 @@ import { editingPage, startEditor, START_PATH, TYPORA_SCRIPT_PATH, typoraScript 
 import { ELEMENT_PATH, type Iasp, iaspAt } from "./iasp.js";
 import { type Page, readingPage } from "./pages.js";
 import { type Provenance, PROVENANCE_ELEMENT_PATH, provenanceAt } from "./provenance.js";
+import { countPublished } from "./publications.js";
 import { FINISHED_SCRIPT_PATH, finishedScript, publishingPage } from "./publishing.js";
 import { reviewPage } from "./reviewing.js";
 import type { Settings } from "./settings.js";
@@ -17,6 +18,8 @@ import { answerWorking, WORKING_API } from "./working.js";
 /** What tools/deploy.mjs wrote about this release; null when run from a checkout. */
 export interface Release {
   id: string;
+  /** When it was deployed. A release from before this was recorded has none. */
+  at?: string;
   branch: string;
   commit: string;
   dirty: boolean;
@@ -48,11 +51,14 @@ const sendJson = (req: http.IncomingMessage, res: http.ServerResponse, status: n
 /** Came through Cloudflare. Nothing that belongs here does. */
 const fromOutside = (req: http.IncomingMessage) => ["cf-ray", "cf-connecting-ip", "cdn-loop", "cf-visitor", "cf-access-jwt-assertion"].some((h) => h in req.headers);
 
-/** What a deploy or a monitor asks. It answers anyone who reaches the port, so it says nothing of what is stored. */
+/**
+ * What a deploy or a monitor asks. It answers anyone who reaches the port, so of what is stored it says only how much is
+ * public. `service` and `deployed` are as authoring-ops-mcp reads them from every service (its docs/health-contract.md).
+ */
 function health(db: DB, site: string): { status: number; body: object } {
   try {
-    db.prepare("SELECT 1 FROM versions LIMIT 1").get();
-    return { status: 200, body: { ok: true, site, release: RELEASE, schema: schemaVersion(db) } };
+    const { id: _, ...deployed } = RELEASE ?? {};
+    return { status: 200, body: { ok: true, service: "iasp-publisher", site, ...(RELEASE && { deployed }), release: RELEASE, schema: schemaVersion(db), published: countPublished(db) } };
   } catch (error) {
     console.error(error);
     return { status: 503, body: { ok: false, site, release: RELEASE, error: "The database can't be read." } };
