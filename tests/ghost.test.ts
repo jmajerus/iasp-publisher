@@ -40,7 +40,7 @@ let clock: number;
 
 const DOWN = { problem: "iasp-mcp can't be reached right now." };
 const change = (more: Partial<NonNullable<typeof post>>) => void (post = { ...(post ?? { status: "draft", text: "", title: "", custom_excerpt: null, tags: [], updated_at: "" }), ...more, updated_at: `t${++clock}` });
-const shown = (): GhostPost => (post ? { ...post, tags: post.tags.map((name) => ({ name })), url: LINK, body_sha256: sha(post.text) } : { outcome: "not in Ghost" });
+const shown = (): GhostPost => (post ? { ...post, tags: post.tags.map((name) => ({ name })), for: post.tags.flatMap((name) => { const [, kind, id] = /^#cc-([a-z]+)-(.+)$/.exec(name) ?? []; return kind ? [{ kind, id }] : []; }), url: LINK, body_sha256: sha(post.text) } : { outcome: "not in Ghost" });
 const rendered = (v: FullVersion, notFor: Target[]) => {
   const tag = (t: Target) => `#cc-${t.kind}-${t.id}`;
   const kept = (post?.tags ?? []).filter((t) => !notFor.some((n) => tag(n) === t) && !(v.for && tag(v.for) === t));
@@ -75,7 +75,7 @@ const ghost: Iasp = {
 };
 
 const start = async (iasp: Iasp = ghost) =>
-  void (base = await listen(createServer(db, { site: "essay", agentKey: AGENT_KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: true, ghostPublishKey: null, byHand: ["Substack"] }, signedInAs(() => person), iasp)));
+  void (base = await listen(createServer(db, { site: "essay", agentKey: AGENT_KEY, appKeys: [], targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts: true, ghostPublishKey: null, byHand: ["Substack"] }, signedInAs(() => person), iasp)));
 const read = (text: string) => text.replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
 const get = async (page: string) => read(await (await fetch(`${base}/pieces/tides/${page}`)).text());
 const act = async (page: string, fields: Record<string, string>, headers: Record<string, string> = { origin: base }) => {

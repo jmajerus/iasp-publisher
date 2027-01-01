@@ -38,7 +38,7 @@ const signedIn = { cookie: cookieOf(ADMIN_KEY) };
 
 beforeAll(async () => {
   db = openDb(":memory:");
-  server = createServer(db, { site: "essays", agentKey: AGENT_KEY, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [], ghostPublishKey: null }, keySignIn(who));
+  server = createServer(db, { site: "essays", agentKey: AGENT_KEY, appKeys: [], targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [], ghostPublishKey: null }, keySignIn(who));
   base = await listen(server);
 });
 afterAll(() => {
@@ -145,7 +145,7 @@ describe("the server", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const closed = openDb(":memory:");
     closed.close();
-    const broken = createServer(closed, { site: "essays", agentKey: null, targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [], ghostPublishKey: null }, signedInAs(() => "Ana"));
+    const broken = createServer(closed, { site: "essays", agentKey: null, appKeys: [], targets: [], iaspMcp: null, provenanceMcp: null, ghostDrafts: false, byHand: [], ghostPublishKey: null }, signedInAs(() => "Ana"));
     const res = await fetch(`${await listen(broken)}/health`);
     expect([res.status, ((await res.json()) as { ok: boolean }).ok]).toEqual([503, false]);
     broken.close();
@@ -187,6 +187,7 @@ describe("settings", () => {
       adminKey: ADMIN_KEY,
       authorName: "Ana Example",
       agentKey: null,
+      appKeys: [],
       targets: [],
       iaspMcp: null,
       provenanceMcp: null,
@@ -220,6 +221,11 @@ describe("settings", () => {
     expect(readSettings({ ...ghost, GHOST_PUBLISH_KEY: "g".repeat(32) }).ghostPublishKey).toBe("g".repeat(32));
     for (const key of ["short", ADMIN_KEY, ghost.PUBLISHER_AGENT_KEY]) expect(complaints({ ...ghost, GHOST_PUBLISH_KEY: key }), key).toEqual(["GHOST_PUBLISH_KEY"]);
     expect(complaints({ ...ghost, GHOST_DRAFTS: "off", GHOST_PUBLISH_KEY: "g".repeat(32) })).toEqual(["GHOST_PUBLISH_KEY"]);
+    const apps = { ...ENV, PUBLISHER_AGENT_KEY: "a".repeat(32), PUBLISHER_APP_KEYS: `Concept Clusters=${"c".repeat(32)}, Other = ${"o".repeat(32)},` };
+    expect(readSettings(apps).appKeys).toEqual([{ name: "Concept Clusters", key: "c".repeat(32) }, { name: "Other", key: "o".repeat(32) }]);
+    const c = "c".repeat(32);
+    for (const keys of ["x", c, `=${c}`, "A=short", `A=${ADMIN_KEY}`, `A=${apps.PUBLISHER_AGENT_KEY}`, `A=${c},B=${c}`, `A=${c},a=${"b".repeat(32)}`, `${"n".repeat(51)}=${c}`]) expect(complaints({ ...apps, PUBLISHER_APP_KEYS: keys }), keys).toEqual(["PUBLISHER_APP_KEYS"]);
+    expect(complaints({ ...ghost, PUBLISHER_APP_KEYS: `A=${c}`, GHOST_PUBLISH_KEY: c })).toEqual(["GHOST_PUBLISH_KEY"]);
     for (const places of ["Substack, substack", "ghost", "x".repeat(51)]) expect(complaints({ ...ENV, PUBLISHER_BY_HAND: places }), places).toEqual(["PUBLISHER_BY_HAND"]);
     expect(readSettings({ ...ENV, PUBLISHER_BY_HAND: "Substack, Ana's letter," }).byHand).toEqual(["Substack", "Ana's letter"]);
     for (const targets of ["Catalogue", "a b", "a:b"]) expect(complaints({ ...ENV, PUBLISHER_TARGETS: targets }), targets).toEqual(["PUBLISHER_TARGETS"]);

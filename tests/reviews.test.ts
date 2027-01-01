@@ -10,6 +10,7 @@ import { createServer } from "../src/server.js";
 import { signedInAs } from "./signed-in.js";
 
 const KEY = "k".repeat(64);
+const APP_KEY = "c".repeat(64);
 const SHA = "a".repeat(64);
 const DRAFT: GhostDraft = {
   id: "p1", title: "Tides", preview_url: "https://essays.example/p/1/", editor_url: "https://essays.example/ghost/#/editor/post/p1", url_when_published: "https://essays.example/tides/",
@@ -38,7 +39,7 @@ const save = (request: SaveRequest, saver: typeof ana | typeof agent = agent) =>
   if (result.result !== "saved") throw new Error(result.result);
   return result.version;
 };
-const start = async (ghostDrafts: boolean) => (port = await listen(createServer(db, { site: "essay", agentKey: KEY, targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts, byHand: [], ghostPublishKey: null }, signedInAs(() => person), iasp)));
+const start = async (ghostDrafts: boolean) => (port = await listen(createServer(db, { site: "essay", agentKey: KEY, appKeys: [{ name: "Concept Clusters", key: APP_KEY }], targets: ["catalogue"], iaspMcp: null, provenanceMcp: null, ghostDrafts, byHand: [], ghostPublishKey: null }, signedInAs(() => person), iasp)));
 const ask = (method: string, path: string, body = "", headers: http.OutgoingHttpHeaders = {}) =>
   new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }>((resolve, reject) => {
     const req = http.request({ port, host: "127.0.0.1", method, path, headers }, async (res) => {
@@ -199,8 +200,9 @@ describe("sending", () => {
   it("takes over a post that a person names only when its tag shows that it is this piece's", async () => {
     const name = () => send({ do: "send", version: first, post: " p9 " });
     const others: [Awaited<ReturnType<Iasp["post"]>>, string][] = [
-      [{ answer: { status: "draft", tags: [{ name: "#cc-catalogue-seas" }, { name: "sea" }] } }, "doesn't have the tag #cc-catalogue-sea"],
-      [{ answer: { status: "draft" } }, "doesn't have the tag"],
+      [{ answer: { status: "draft", for: [{ kind: "catalogue", id: "seas" }, { kind: "puzzle", id: "sea" }] } }, "isn't tagged for the catalogue 'sea'"],
+      [{ answer: { status: "draft", for: [] } }, "isn't tagged for"],
+      [{ answer: { status: "draft", tags: [{ name: "#cc-catalogue-sea" }] } }, "can't be checked: iasp-mcp is older"],
       [{ answer: { outcome: "not in Ghost" } }, "Ghost has no post with the id p9"],
       [{ problem: "iasp-mcp can't be reached right now." }, "can't be checked. iasp-mcp can't be reached"],
     ];
@@ -210,7 +212,7 @@ describe("sending", () => {
       expect([got.status, got.text.includes(reason)], reason).toEqual([409, true]);
     }
     expect([iasp.saveDraft.mock.calls.length, listReviews(db, "tides").length]).toEqual([0, 0]);
-    iasp.post.mockResolvedValueOnce({ answer: { status: "draft", tags: [{ name: "Sea" }, { name: "#cc-catalogue-sea" }] } });
+    iasp.post.mockResolvedValueOnce({ answer: { status: "draft", for: [{ kind: "puzzle", id: "x" }, { kind: "catalogue", id: "sea" }] } });
     expect((await name()).status).toBe(303);
     expect(iasp.post).toHaveBeenLastCalledWith("p9");
     expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.anything(), "p9", []);
@@ -222,7 +224,7 @@ describe("sending", () => {
       if (result.result !== "saved") throw new Error(result.result);
       return result.version;
     };
-    iasp.post.mockResolvedValue({ answer: { status: "draft", body_sha256: SHA, tags: [{ name: "#cc-catalogue-sea" }] } });
+    iasp.post.mockResolvedValue({ answer: { status: "draft", body_sha256: SHA, for: [{ kind: "catalogue", id: "sea" }] } });
     const waves = (version: string, post: string) => ask("POST", "/pieces/waves/review", new URLSearchParams({ do: "send", version, post }).toString(), { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" });
     // Its own post keeps the tag when 'tides' is for something else, and 'waves' takes its place.
     await send({ do: "send", version: first });
@@ -236,7 +238,7 @@ describe("sending", () => {
     }
     // A post that was sent to from another piece, though that one never had this target.
     const w2 = other({ base_version: w, for: { kind: "catalogue", id: "foam" } });
-    iasp.post.mockResolvedValue({ answer: { status: "draft", tags: [{ name: "#cc-catalogue-foam" }] } });
+    iasp.post.mockResolvedValue({ answer: { status: "draft", for: [{ kind: "catalogue", id: "foam" }] } });
     expect((await waves(w2, "p1")).text).toContain("may be of the piece 'tides'");
     expect(iasp.saveDraft).not.toHaveBeenCalled();
     expect((await waves(w2, "p7")).status).toBe(303);
@@ -288,7 +290,7 @@ describe("sending", () => {
   it("goes by the version that is sent when a newer one is saved while the named post is looked up", async () => {
     iasp.post.mockImplementationOnce(async () => {
       save({ base_version: first, for: { kind: "catalogue", id: "moon" } });
-      return { answer: { status: "draft", tags: [{ name: "#cc-catalogue-sea" }] } };
+      return { answer: { status: "draft", for: [{ kind: "catalogue", id: "sea" }] } };
     });
     expect((await send({ do: "send", version: first, post: "p9" })).status).toBe(303);
     expect(iasp.saveDraft).toHaveBeenLastCalledWith(expect.objectContaining({ version: first }), "p9", []);
@@ -393,6 +395,11 @@ describe("sending by an agent", () => {
     return { status: got.status, body: JSON.parse(got.text) };
   };
   beforeEach(() => void iasp.preview.mockResolvedValue(CLEAN));
+
+  it("records the application that an agent sent it through", async () => {
+    await ask("POST", "/api/agent/pieces/tides/review", JSON.stringify({ version: first, sent_by: "codex" }), { authorization: `Bearer ${APP_KEY}`, "content-type": "application/json" });
+    expect(listReviews(db, "tides")[0]).toMatchObject({ version: first, sent_by: "codex, through Concept Clusters", sender_kind: "agent" });
+  });
 
   it("makes the draft and puts the piece before a person, as the agent's", async () => {
     const warning = { severity: "warning", code: "citation-unresolved", line: 1, message: "No record." };

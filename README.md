@@ -80,7 +80,7 @@ The credit page shows [provenance-mcp's `<provenance-editor>`](https://github.co
 3. **A person [publishes](#publishing) what was approved.** For Ghost, **Approve and publish** does both at once.
 
 - **An approval is of what the person saw.** It is refused when a newer version was saved, when the piece was sent again, or when someone edited the draft in Ghost. If iasp-mcp can't say whether the draft was edited, it is refused too.
-- **The first send never writes over a post that is there.** It makes a new draft, or names the post it found. If that post is this piece's own, give its id in the form: it is used only when its tag in Ghost (`#cc-<kind>-<id>`) is that of the piece's target, and no other piece was sent to it or ever had that target. Later sends go to the same post, and take off the tags of what the piece was for before.
+- **The first send never writes over a post that is there.** It makes a new draft, or names the post it found. If that post is this piece's own, give its id in the form: it is used only when iasp-mcp says that it is tagged for the piece's target, and no other piece was sent to it or ever had that target. Later sends go to the same post, and take off the tags of what the piece was for before.
 - **A published post isn't touched by a review.** With `GHOST_PUBLISH_KEY`, the review shows what would replace it: the preview, what changed in the source, and the post's new title, excerpt and tags. It also says when:
   - someone edited the post in Ghost, and publishing would replace that
   - words will change where the source didn't, because the renderer or a cited record changed
@@ -111,13 +111,13 @@ You can still publish, update or unpublish the post in Ghost itself. Then press 
 
 - **What is copied** is shown on the page. Most places drop a page's style, so boxes become quotations under their name (`Warning`, `Sidebar`). The title is left out, since most places have a field for it, and links between notes and text become plain text. Check the images, as some places drop pasted ones.
 - **A piece has one main address**, for search engines and citations. It is the first place where it was published, unless you choose another. Where another place has a setting for the original (canonical) address, give it that one.
-- **These records are only added to**, like versions. Agents can read where a piece is published (`published`), and can't change it.
+- **These records are only added to**, like versions. Agents can read where a piece is published (`published`, with the Ghost post's `post_id`), and can't change it.
 
 [`assets/finished.js`](assets/finished.js) makes the text that is copied. It runs in the browser, on iasp-mcp's preview.
 
 ## Agents
 
-Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this API over the local network, with a key that only it and this instance have (`PUBLISHER_AGENT_KEY`). Without that setting, the API refuses everything.
+Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this API over the local network, with a key that only it and this instance have (`PUBLISHER_AGENT_KEY`). `PUBLISHER_APP_KEYS` gives other applications keys of their own: Concept Clusters passes its agents' essays on here. Without either setting, the API refuses everything.
 
 | Request | What it does |
 |---|---|
@@ -127,7 +127,7 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 | `POST /api/agent/pieces/<name>` | Saves a version: `base_version`, `saved_by`, and `source` or `changes`, or only details |
 | `POST /api/agent/pieces/<name>/review` | [Sends a version for review](#sending-for-review): `version`, `sent_by` |
 
-- **Every save and send is recorded as an agent's.** The API has no way to approve or publish, and must never get one. An agent can read where a piece stands (`review`). `changes_requested` holds what a person last asked for, and of which version, until a version is approved.
+- **Every save and send is recorded as an agent's**, under the name that the caller gives (`saved_by`, `sent_by`). For an application with its own key, its name is added: `claude-code, through Concept Clusters`. The API has no way to approve or publish, and must never get one. An agent can read where a piece stands (`review`). `changes_requested` holds what a person last asked for, and of which version, until a version is approved.
 - **An agent can't say who is credited.** Agents can read the credit. The app adds them to it, as below.
 - **The key crosses the network in every request.** Over `http://`, use it only on a network you trust, as with the other services here; anywhere else, put HTTPS in front.
 - A save answers 201 (saved), 200 (unchanged), 409 (the piece has moved on; the answer has its current source and details) or 422 (the changes don't fit). A source can have 500,000 characters.
@@ -154,7 +154,7 @@ An agent can't do all that a person can on the review page:
 
 ### Crediting them
 
-With `PROVENANCE_MCP_URL` set, an agent that starts a piece or changes it substantially is added to its credit, in the version it saves. [provenance-mcp](https://github.com/jmajerus/provenance-mcp) says which AI system it is, from what iasp-mcp saw of its client (`client`).
+With `PROVENANCE_MCP_URL` set, an agent that starts a piece or changes it substantially is added to its credit, in the version it saves. [provenance-mcp](https://github.com/jmajerus/provenance-mcp) says which AI system it is, from what the caller saw of its client (`client`).
 
 - **Substantial** means that 200 characters or more are in words that are new or gone. Moving text, correcting a word or changing a setting earns no credit.
 - **An agent that can't be recognised** is credited as `generative assistance`, unless the credit names an AI already. Behind a Cloudflare MCP portal that is every agent, because the portal hides them. A person can then say which it was, on the credit page. It doesn't wait like one that provenance-mcp couldn't be asked about: asking again wouldn't help, and the piece could never be sent.
