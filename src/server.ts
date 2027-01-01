@@ -75,7 +75,7 @@ export function createServer(db: DB, settings: Pick<Settings, "site" | "agentKey
     }
 
     if (path.startsWith(AGENT_API)) {
-      const { status, body } = await answerAgent(db, settings, provenance, req, url);
+      const { status, body } = await answerAgent(db, settings, iasp, provenance, req, url);
       return sendJson(req, res, status, body);
     }
 

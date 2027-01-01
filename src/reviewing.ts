@@ -5,9 +5,10 @@ import type { DB } from "./db.js";
 import { type Html, html } from "./html.js";
 import type { Iasp } from "./iasp.js";
 import { address, heading, NOT_FOUND, type Page, page, problem, textarea, when } from "./pages.js";
-import { currentVersion, formerTargets, type FullVersion, getVersion, PIECE_NAME } from "./pieces.js";
-import { approvedVersion, decide, listReviews, otherPieceOf, recordReview, type Refusal, type Review, stateOf } from "./reviews.js";
+import { currentVersion, type FullVersion, getVersion, PIECE_NAME } from "./pieces.js";
+import { approvedVersion, decide, listReviews, type Refusal, type Review, stateOf } from "./reviews.js";
 import type { Provenance } from "./provenance.js";
+import { inTurn, send } from "./sending.js";
 import type { Settings } from "./settings.js";
 import { titleOf } from "./title.js";
 
@@ -24,60 +25,6 @@ const REFUSALS: Record<Refusal, string> = {
 };
 
 const versionLink = (db: DB, piece: string, version: string) => html`<a href="${address(piece, "", { version })}">version ${getVersion(db, piece, version)?.number}</a>`;
-
-/**
- * The sends and decisions of one piece wait for one another. Two sends at once would each make a post, and a decision
- * during a send could be about a draft that was just replaced.
- */
-const busy = new Map<string, Promise<unknown>>();
-async function inTurn<T>(piece: string, act: () => Promise<T>): Promise<T> {
-  const mine = (busy.get(piece) ?? Promise.resolve()).then(act);
-  const done = mine.catch(() => {});
-  busy.set(piece, done);
-  try {
-    return await mine;
-  } finally {
-    if (busy.get(piece) === done) busy.delete(piece);
-  }
-}
-
-/**
- * Why the post that a person named can't take this piece's text, or null when it can. A wrong id would replace another
- * draft. iasp-mcp tags a post with what its essay is for, so the post has to have the tag of this piece's target, and no
- * other piece here may have a claim to it.
- */
-async function notItsPost(db: DB, iasp: Iasp, piece: string, target: FullVersion["for"], id: string): Promise<string | null> {
-  if (!target) return "A piece that isn't for anything can't take over a post, as nothing shows that the post is its own.";
-  const got = await iasp.post(id);
-  if ("problem" in got) return `Whether that post is this piece's can't be checked. ${got.problem}`;
-  if (got.answer.outcome === "not in Ghost") return `Ghost has no post with the id ${id}.`;
-  const tag = `#cc-${target.kind}-${target.id}`;
-  const { tags } = got.answer;
-  if (!Array.isArray(tags) || !tags.some((t) => t?.name === tag)) return `The post with the id ${id} isn't this piece's: it doesn't have the tag ${tag}.`;
-  const other = otherPieceOf(db, piece, id, target);
-  return other && `The post with the id ${id} may be of the piece '${other}', which was sent to it or was for the ${target.kind} '${target.id}' before. If it isn't needed, delete it in Ghost, or else take the tag ${tag} off it. Then send this piece without an id.`;
-}
-
-/** Sends the version. The answer is why not, or null when it is sent. */
-async function send(db: DB, iasp: Iasp, ghostDrafts: boolean, piece: string, version: string, givenPost: string, person: string): Promise<string | null> {
-  const v = getVersion(db, piece, version);
-  if (!v || currentVersion(db, piece)?.version !== version) return "A newer version was saved after you opened this page. Read what changed, and send that one.";
-  if (waitingCredits(db, piece).length) return "It wasn't sent. Its credit doesn't name every agent yet: record the credit first.";
-  const sender = { name: person, kind: "person" } as const;
-  if (!ghostDrafts) {
-    recordReview(db, piece, version, null, sender);
-    return null;
-  }
-  const known = listReviews(db, piece).find((r) => r.ghost)?.ghost?.id ?? null;
-  const notFor = formerTargets(db, piece); // of this version: a newer one may be saved while Ghost is asked
-  const named = known === null && givenPost ? givenPost : null;
-  const trouble = named && (await notItsPost(db, iasp, piece, v.for, named));
-  if (trouble) return `It wasn't sent. ${trouble}`;
-  const got = await iasp.saveDraft(v, known ?? named, notFor);
-  if ("problem" in got) return `It wasn't sent. ${got.problem}`;
-  recordReview(db, piece, version, got.answer, sender);
-  return null;
-}
 
 /** Why the draft in Ghost can't be approved, or null when it is still the one that was sent. */
 async function changedInGhost(iasp: Iasp, review: Review): Promise<string | null> {
@@ -156,7 +103,7 @@ ${reviewView(db, piece, v, listReviews(db, piece), waitingCredits(db, piece), gh
   const done: Page = { status: 303, body: "", location: address(piece, "review") };
   const what = sent.get("do");
   if (what === "send") {
-    const trouble = await inTurn(piece, () => send(db, iasp, ghostDrafts, piece, sent.get("version") ?? "", (sent.get("post") ?? "").trim(), person));
+    const trouble = await inTurn(piece, () => send(db, iasp, ghostDrafts, piece, sent.get("version") ?? "", { name: person, kind: "person" }, (sent.get("post") ?? "").trim()));
     return trouble === null ? done : answer(409, trouble);
   }
   if (what === "credit") {

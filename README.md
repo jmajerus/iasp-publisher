@@ -73,8 +73,8 @@ The credit page shows [provenance-mcp's `<provenance-editor>`](https://github.co
 
 ## Review
 
-1. **A person sends the current version for review.** With `GHOST_DRAFTS=on`, iasp-mcp renders it into a Ghost draft. That draft is what gets reviewed.
-2. **They approve it, or say what should change.** The list has a section for everything that waits.
+1. **A person or an [agent](#sending-for-review) sends the current version for review.** With `GHOST_DRAFTS=on`, iasp-mcp renders it into a Ghost draft. That draft is what gets reviewed.
+2. **A person approves it, or says what should change.** The list has a section for everything that waits.
 3. **An approved piece is published in Ghost, by a person.** The app doesn't publish yet.
 
 - **An approval is of what the person saw.** It is refused when a newer version was saved, when the piece was sent again, or when someone edited the draft in Ghost. If iasp-mcp can't say whether the draft was edited, it is refused too.
@@ -92,11 +92,32 @@ Agents don't connect here. They use iasp-mcp's tools, and iasp-mcp calls this AP
 | `GET /api/agent/pieces/<name>?version=` | Reads a piece: its current version, or the one named |
 | `GET /api/agent/pieces/<name>/versions` | Lists its versions, without their sources |
 | `POST /api/agent/pieces/<name>` | Saves a version: `base_version`, `saved_by`, and `source` or `changes`, or only details |
+| `POST /api/agent/pieces/<name>/review` | [Sends a version for review](#sending-for-review): `version`, `sent_by` |
 
-- **Every save is recorded as an agent's.** The API has no way to approve or publish, and must never get one. An agent can read where a piece stands (`review`). `changes_requested` holds what a person last asked for, and of which version, until a version is approved.
+- **Every save and send is recorded as an agent's.** The API has no way to approve or publish, and must never get one. An agent can read where a piece stands (`review`). `changes_requested` holds what a person last asked for, and of which version, until a version is approved.
 - **An agent can't say who is credited.** Agents can read the credit. The app adds them to it, as below.
 - **The key crosses the network in every request.** Over `http://`, use it only on a network you trust, as with the other services here; anywhere else, put HTTPS in front.
 - A save answers 201 (saved), 200 (unchanged), 409 (the piece has moved on; the answer has its current source and details) or 422 (the changes don't fit). A source can have 500,000 characters.
+
+### Sending for review
+
+An agent sends the current version as a person does, and then a person decides. The answer's `result` says what happened:
+
+| `result` | Status | Meaning |
+|---|---|---|
+| `sent` | 201 | It waits for a person. `preview_url` is the Ghost draft's, if the site makes them; `issues` and `warnings` are what the checks still say |
+| `in-review`, `approved` | 200 | This version waits already, or is approved. Nothing was done |
+| `stale` | 409 | It isn't the current version (`current_version`) |
+| `changes-requested` | 409 | A person asked for changes in this version, so a new one has to be saved first |
+| `errors` | 422 | The checks found an error, such as words that differ from the saved quote. `issues` has all they found |
+| `not-sent` | 409 | `reason` says why, such as a credit that waits, or iasp-mcp being down |
+
+An agent can't do all that a person can on the review page:
+
+- It can't send a version again, which would replace the draft while someone reads it.
+- It can't send a version with an error in it, nor one that a person turned down.
+- It can't replace a draft whose text, title, excerpt or tags someone changed in Ghost since it was last sent.
+- It can't choose the post in Ghost.
 
 ### Crediting them
 

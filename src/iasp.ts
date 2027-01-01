@@ -1,5 +1,5 @@
 import type { Details, FullVersion, Target } from "./pieces.js";
-import type { GhostDraft } from "./reviews.js";
+import type { GhostDetails, GhostDraft } from "./reviews.js";
 
 /**
  * iasp-mcp's endpoints for editors (its docs/editor-api.md). It stores nothing and may be down, so every answer here
@@ -23,9 +23,15 @@ export interface GhostPost {
   /** `not in Ghost` when it was deleted. */
   outcome?: string;
   status?: string;
+  title?: string;
+  custom_excerpt?: string | null;
   tags?: { name?: string }[];
   body_sha256?: string | null;
 }
+/** What a save writes besides the body, or null when the answer doesn't say. */
+export const ghostDetails = ({ title, custom_excerpt: excerpt = null, tags }: GhostPost): GhostDetails | null =>
+  typeof title === "string" && Array.isArray(tags) ? { title, excerpt, tags: tags.map((t) => String(t?.name)) } : null;
+
 /** What the preview takes from a version, besides the source. */
 export type PreviewDetails = Pick<Details, "stage" | "csl" | "bibtex_content" | "credit">;
 export type Outcome<T> = { answer: T } | { problem: string };
@@ -49,6 +55,7 @@ export interface Iasp {
 export const ELEMENT_PATH = "/elements/iasp-editor.js";
 /** Longer than iasp-mcp's own limit, so that its reason arrives. */
 const TIMEOUT_MS = 35_000;
+const READ_TIMEOUT_MS = 10_000;
 /** Rendering, looking sources up and several calls to Ghost. */
 const DRAFT_TIMEOUT_MS = 90_000;
 
@@ -117,6 +124,7 @@ export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
     ...(d.bibtex_content ? { bibtex_content: d.bibtex_content } : {}),
     ...(d.credit ? { credit: { provenance: d.credit, placement: "titlepage" } } : {}),
   });
+  const readPost = (id: string, limitMs?: number) => tool<GhostPost>("get_ghost_post", { post_id: id }, () => true, limitMs);
   return {
     preview: (source, details) =>
       askJson("/api/editor/preview", { source, look_up: true, ...withDetails(details) }, (a) => typeof a.html === "string" && Array.isArray(a.issues) && a.issues.every(isObject) && Array.isArray(a.warnings)),
@@ -141,8 +149,11 @@ export function iaspAt(base: string | null, timeoutMs = TIMEOUT_MS): Iasp {
       if (post && "problem" in got && got.problem.includes("Ghost has no post with id")) got = await send({ create_only: true });
       if ("problem" in got) return got;
       const { id, title, preview_url, editor_url, url_when_published, rendered_sha256, iasp, warnings } = got.answer;
-      return { answer: { id, title, preview_url, editor_url, url_when_published, rendered_sha256, iasp: iasp ?? null, warnings: warnings.map(String) } };
+      // Read back, because Ghost keeps what the source doesn't give, such as tags that a person added.
+      const now = await readPost(id, READ_TIMEOUT_MS);
+      const details = "answer" in now && now.answer.body_sha256 === rendered_sha256 ? ghostDetails(now.answer) : null;
+      return { answer: { id, title, preview_url, editor_url, url_when_published, rendered_sha256, details, iasp: iasp ?? null, warnings: warnings.map(String) } };
     },
-    post: (id) => tool("get_ghost_post", { post_id: id }, () => true),
+    post: (id) => readPost(id),
   };
 }
