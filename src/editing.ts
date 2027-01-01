@@ -164,11 +164,14 @@ export async function startEditor(db: DB, req: http.IncomingMessage): Promise<{ 
   const { piece, base_version, source } = sent ?? {};
   const refused = (status: number, error: string) => ({ status, body: { error } });
   if (typeof piece !== "string" || typeof base_version !== "string" || typeof source !== "string") return refused(400, "Send the piece's name, the version and the source.");
-  const wrong = nameProblem(piece) ?? sourceProblem(source);
-  if (wrong) return refused(400, wrong);
+  const misnamed = nameProblem(piece);
+  if (misnamed) return refused(400, misnamed);
   const base = base_version ? getVersion(db, piece, base_version) : null;
   if (base_version && !base) return refused(400, "There is no such version.");
   if (!base && currentVersion(db, piece)) return refused(409, `There is a piece named '${piece}' already. Give this one another name.`);
-  const id = startWorking(db, piece, base?.version ?? null, withLineBreaksOf(base?.source ?? "", source));
+  const text = withLineBreaksOf(base?.source ?? "", source);
+  const unfit = sourceProblem(text); // with its own line breaks, which can make it longer
+  if (unfit) return refused(400, unfit);
+  const id = startWorking(db, piece, base?.version ?? null, text);
   return id ? { status: 201, body: { id } } : refused(409, "There is text from Typora for this piece that isn't saved as a version. It is in the list on the first page.");
 }

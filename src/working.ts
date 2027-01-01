@@ -57,6 +57,7 @@ export function startWorking(db: DB, piece: string, base_version: string | null,
       const other = db.prepare(`SELECT ${COLUMNS} FROM working_texts WHERE piece = ?`).get(piece) as WorkingText | undefined;
       if (other && isUnsaved(db, other)) return null;
       db.prepare("DELETE FROM working_texts WHERE piece = ?").run(piece);
+      if (other) lastAsked.delete(other.id);
       db.prepare("INSERT INTO working_texts (id, piece, base_version, source, revision, changed_at) VALUES (?, ?, ?, ?, 1, ?)").run(id, piece, base_version, source, new Date().toISOString());
       return id;
     })

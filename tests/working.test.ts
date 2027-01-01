@@ -119,6 +119,9 @@ describe("text that is written in an editor", () => {
     for (const [piece, base_version, status] of [["Not A Name", "", 400], ["tides", "9-x", 400], ["tides", "", 409]] as const) {
       expect((await json("POST", "/working", { piece, base_version, source: "x" })).status, piece).toBe(status);
     }
+    // The version's own line breaks count, not the browser's shorter ones.
+    const long = save("long", { base_version: null, source: "\r\n".repeat(MAX_SOURCE / 2) });
+    expect((await json("POST", "/working", { piece: "long", base_version: long, source: `${"\n".repeat(MAX_SOURCE / 2)}x` })).status).toBe(400);
     const { at } = await begin("winds", "");
     expect(await json("PUT", at, { source: "x".repeat(MAX_SOURCE + 1), revision: 1 })).toMatchObject({ status: 400, error: expect.stringContaining("the most") });
     expect((await json("PUT", at, { revision: 1 })).status).toBe(400);
