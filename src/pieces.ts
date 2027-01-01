@@ -75,9 +75,18 @@ export class SaveError extends Error {}
 /** A piece's permanent name, as in its address: `why-tides-turn`. */
 export const PIECE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_NAME = 100;
+/** Why this can't name a piece, or null when it can. */
+export const nameProblem = (name: string) =>
+  PIECE_NAME.test(name) && name.length <= MAX_NAME ? null : `'${name}' can't name a piece: use lowercase letters, digits and single hyphens, ${MAX_NAME} characters at most.`;
 const MAX_TARGET_ID = 200;
 /** As long as iasp-mcp will check and preview. A long book chapter is about 150,000 characters. */
 export const MAX_SOURCE = 500_000;
+/** Why this can't be a piece's source, or null when it can. */
+export function sourceProblem(source: string): string | null {
+  if (source.length > MAX_SOURCE) return `The source would have ${source.length} characters, and ${MAX_SOURCE} is the most a piece can have.`;
+  // Half of a character pair has no UTF-8 form, so it would be stored as something else.
+  return source.isWellFormed() ? null : "The source has half of a character pair in it, which can't be stored as it is.";
+}
 const MAX_BIBTEX = 200_000;
 const MAX_CREDIT = 50_000;
 
@@ -208,9 +217,8 @@ export function sourceAfter(current: { source: string } | null, { source, change
 export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Saver, targets: readonly string[] = [], stamped: Details["credit"] = null): SaveResult {
   const { base_version, source, changes } = request;
   const given = Object.fromEntries((Object.keys(NO_DETAILS) as (keyof Details)[]).flatMap((k) => (request[k] === undefined ? [] : [[k, request[k]]]))) as Partial<Details>;
-  if (!PIECE_NAME.test(piece) || piece.length > MAX_NAME) {
-    throw new SaveError(`'${piece}' can't name a piece: use lowercase letters, digits and single hyphens, ${MAX_NAME} characters at most.`);
-  }
+  const misnamed = nameProblem(piece);
+  if (misnamed) throw new SaveError(misnamed);
   if (source !== undefined && changes !== undefined) throw new SaveError("Send either the whole source or a list of changes.");
   if (source === undefined && changes === undefined) {
     if (base_version === null) throw new SaveError("A new piece needs its source.");
@@ -231,9 +239,8 @@ export function savePiece(db: DB, piece: string, request: SaveRequest, saver: Sa
       const after = sourceAfter(current, request);
       if ("problems" in after) return { result: "bad-changes", problems: after.problems };
       const next = after.source;
-      if (next.length > MAX_SOURCE) throw new SaveError(`The source would have ${next.length} characters, and ${MAX_SOURCE} is the most a piece can have.`);
-      // Half of a character pair has no UTF-8 form, so it would be stored as something else.
-      if (!next.isWellFormed()) throw new SaveError("The source has half of a character pair in it, which can't be stored as it is.");
+      const unfit = sourceProblem(next);
+      if (unfit) throw new SaveError(unfit);
       const before = current ? detailsOf(current) : NO_DETAILS;
       const details = { ...before, ...given, ...(stamped && { credit: stamped }) };
       const content = contentOf(next, details);

@@ -48,7 +48,7 @@ You sign in once in each browser, with the site's key (`PUBLISHER_ADMIN_KEY`). A
 | `/pieces/<name>` | The source with line numbers, the details, and every version |
 | `/pieces/<name>/preview` | What iasp-mcp's checks found, and the piece as a page |
 | `/pieces/<name>/changes` | What differs from the version before it, or from any earlier one |
-| `/new`, `/pieces/<name>/edit` | A form to start or change a piece, its target and its citation settings. It can check and preview the text without saving |
+| `/new`, `/pieces/<name>/edit` | A form to start or change a piece, its target and its citation settings. It can check and preview the text without saving, and open it [in Typora](docs/typora.md) |
 | `/pieces/<name>/credit` | Who is credited, for a person to change |
 | `/pieces/<name>/review` | Where the piece stands, and a person's decision about it |
 | `/pieces/<name>/publishing` | [Where the piece is public](#publishing), and which version is there |
@@ -57,6 +57,7 @@ You sign in once in each browser, with the site's key (`PUBLISHER_ADMIN_KEY`). A
 The three for reading a piece take `?version=` for an earlier version.
 
 - **A failed save keeps the text.** If someone else saved first, nothing is stored: the form comes back with the person's text, and shows what saving it would change in the new version.
+- **The text can be written in Typora** or another editor on your computer, with the page's checks and preview next to it. See [Writing in Typora](docs/typora.md).
 - **Line endings stay as they were.** Browsers change them all, so the app puts them back. Only a source that mixes both kinds comes out with one.
 - **Only this site's own form can save.** The browser says which site a request came from (`Origin`, or `Sec-Fetch-Site` where it sends that), and any other is refused.
 - **iasp-mcp does the checking, rendering and comparing**, through its [endpoints for editors](https://github.com/jmajerus/iasp-mcp/blob/main/docs/editor-api.md). `IASP_MCP_URL` is its address. Without an answer from it, the pages still show the sources.
@@ -180,6 +181,7 @@ Needs Node 22.12 or later.
 | `npm run typecheck` | Checks the types |
 | `npm run build` | Compiles to `dist/` |
 | `npm run deploy -- essay` | Tests and deploys to an instance |
+| `npm run typora:install` | Sets this computer up for [writing in Typora](docs/typora.md) |
 | `npm run conformance:fetch` | Refreshes the save rule cases from iasp-mcp's `main` branch |
 
 ## License
