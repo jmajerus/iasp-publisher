@@ -62,7 +62,7 @@ sudo -u publisher sqlite3 /var/lib/iasp-publisher/publisher.db ".backup '/var/li
 }
 ```
 
-Only `name` and `source` are needed. `ghost` is for a piece that iasp-mcp made a Ghost post from: `rendered_sha256` is what it answered then.
+Only `name` and `source` are needed. The file has the whole of each piece, so what it leaves out, the piece doesn't have. `ghost` is for a piece that iasp-mcp made a Ghost post from: `rendered_sha256` is what it answered then.
 
 What Ghost has decides where a copy stands. If its post is public, the copy is approved and published, since a person published it. If the post is a draft, the copy waits for review. What is recorded says that it was copied, and from where.
 

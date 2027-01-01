@@ -54,6 +54,8 @@ export function sinceLastWritten(db: DB, piece: string, now: GhostPost, reviews:
 /** What to say of a post that can be neither published nor recorded as public, or null for any other. */
 const waitsInGhost = (status: string | undefined): string | null =>
   status === "scheduled" ? "Ghost will publish the post at the time that was set there. Record it once it has." : status === "sent" ? "Ghost sent the post by email only, so it has no public address to record." : null;
+/** What Ghost calls a post that isn't public. Any other answer says nothing of it. */
+export const NOT_PUBLIC = ["draft", "scheduled", "sent"];
 const SAYS_NOTHING = "Nothing was recorded. iasp-mcp's answer doesn't say whether the post is published.";
 
 /** Record what Ghost has. The answer is what to tell the person when nothing was recorded, or null. */
@@ -74,7 +76,7 @@ export async function recordGhost(db: DB, iasp: Iasp, piece: string, person: str
     return null;
   }
   const gone = post.outcome === "not in Ghost";
-  if (!gone && !["draft", "scheduled", "sent"].includes(post.status ?? "")) return SAYS_NOTHING;
+  if (!gone && !NOT_PUBLIC.includes(post.status ?? "")) return SAYS_NOTHING;
   if (placesOf(db, piece, []).some((p) => p.destination === GHOST)) {
     recordPublication(db, piece, GHOST, null, person);
     return null;

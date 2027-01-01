@@ -149,6 +149,7 @@ describe("a problem with any piece", () => {
     ["a post that can't be read", [waves, { ...piece, ghost: { ...piece.ghost, post_id: "p2" } }], () => {}, "can't be reached"],
     ["a post of something else", [waves, piece], () => void (posts.p1.for = [{ kind: "catalogue", id: "other" }]), "isn't tagged for the catalogue 'tides'"],
     ["an answer that says too little", [waves, piece], () => void delete posts.p1.body_sha256, "doesn't say what Ghost has"],
+    ["a status that Ghost doesn't have", [waves, piece], () => void (posts.p1.status = "hidden"), "doesn't say what Ghost has"],
     ["the same target twice", [piece, { ...waves, for: tides }], () => {}, "'catalogue-tides' is already the piece for the catalogue 'tides'"],
     ["the same name twice", [waves, waves], () => {}, "twice"],
     ["a name that can't be one", [waves, { ...waves, name: "No Name" }], () => {}, "can't name a piece"],

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type DB, tryOut } from "./db.js";
-import { changedInPost } from "./ghost.js";
+import { changedInPost, NOT_PUBLIC } from "./ghost.js";
 import { ghostDetails, type GhostPost, type Iasp, isLink } from "./iasp.js";
 import { currentVersion, SaveError, type Saver, savePiece } from "./pieces.js";
 import { GHOST, recordPublication } from "./publications.js";
@@ -13,6 +13,7 @@ import type { Settings } from "./settings.js";
  * server does this (import.ts): it records approvals, which no address of the app does without a person's sign-in.
  */
 
+/** The whole of a piece: what is left out of it, it doesn't have. */
 const PIECE = z.strictObject({
   name: z.string(),
   source: z.string(),
@@ -64,7 +65,7 @@ const touched = (db: DB, piece: string, by: string) =>
 /** What sending the piece would have recorded of its post. */
 function asSent(ghost: NonNullable<Piece["ghost"]>, post: GhostPost): GhostDraft | null {
   const details = ghostDetails(post);
-  if (!details || !post.status || post.body_sha256 === undefined || !isLink(post.url)) return null;
+  if (!details || !["published", ...NOT_PUBLIC].includes(post.status ?? "") || post.body_sha256 === undefined || !isLink(post.url)) return null;
   return {
     id: ghost.post_id,
     title: details.title,
