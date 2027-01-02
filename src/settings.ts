@@ -4,9 +4,13 @@ import { GHOST } from "./publications.js";
 export interface Settings {
   /** The instance's name, such as `essays`. */
   site: string;
+  /** What the public page is called. */
+  title: string;
   database: string;
   host: string;
   port: number;
+  /** The public page's port; null for no such page. */
+  publicPort: number | null;
   /** What a person signs in with. */
   adminKey: string;
   /** The person's name, for what they save and for crediting them. */
@@ -47,6 +51,10 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
 
   const port = Number(value("PUBLISHER_PORT") || 8000);
   if (!Number.isInteger(port) || port < 0 || port > 65535) problems.push("PUBLISHER_PORT: not a port number.");
+
+  const publicPort = value("PUBLISHER_PUBLIC_PORT") ? Number(value("PUBLISHER_PUBLIC_PORT")) : null;
+  if (publicPort !== null && (!Number.isInteger(publicPort) || publicPort < 0 || publicPort > 65535)) problems.push("PUBLISHER_PUBLIC_PORT: not a port number.");
+  else if (publicPort && publicPort === port) problems.push("PUBLISHER_PUBLIC_PORT: use another port than PUBLISHER_PORT, which is for you alone.");
 
   const isKey = (text: string) => /^[\w-]{32,}$/.test(text);
   const adminKey = value("PUBLISHER_ADMIN_KEY");
@@ -103,5 +111,5 @@ export function readSettings(env: NodeJS.ProcessEnv): Settings {
   else if (folded.includes(GHOST.toLowerCase())) problems.push("PUBLISHER_BY_HAND: 'Ghost' is for the site that GHOST_DRAFTS uses. Name another one otherwise, such as 'Ghost newsletter'.");
 
   if (problems.length) throw new SettingsError(problems.join("\n"));
-  return { site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, adminKey, authorName, agentKey, appKeys, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on", ghostPublishKey, byHand };
+  return { site, title: value("PUBLISHER_TITLE") || site, database, host: value("PUBLISHER_HOST") || "127.0.0.1", port, publicPort, adminKey, authorName, agentKey, appKeys, targets, iaspMcp, provenanceMcp, ghostDrafts: drafts === "on", ghostPublishKey, byHand };
 }

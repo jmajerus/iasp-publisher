@@ -8,7 +8,7 @@ User=publisher
 Group=publisher
 WorkingDirectory=/opt/iasp-publisher/current
 # The same in every container. These win over the settings file.
-Environment=PUBLISHER_DB=/var/lib/iasp-publisher/publisher.db PUBLISHER_HOST=0.0.0.0 PUBLISHER_PORT=8000
+Environment=PUBLISHER_DB=/var/lib/iasp-publisher/publisher.db PUBLISHER_HOST=0.0.0.0 PUBLISHER_PORT=8000 PUBLISHER_PUBLIC_PORT=8001
 ExecStart=/usr/bin/node --env-file=/etc/iasp-publisher/env dist/main.js
 Restart=on-failure
 RestartSec=5

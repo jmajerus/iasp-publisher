@@ -83,11 +83,14 @@ export function placesOf(db: DB, piece: string, destinations: readonly string[],
 export const countPublished = (db: DB) =>
   db.prepare("SELECT count(DISTINCT piece) FROM publications p WHERE version IS NOT NULL AND id = (SELECT max(id) FROM publications WHERE piece = p.piece AND destination = p.destination)").pluck().get() as number;
 
+/** The pieces that are or were public somewhere. */
+export const publishedSomewhere = (db: DB) => db.prepare("SELECT DISTINCT piece FROM publications ORDER BY piece").pluck().all() as string[];
+
 export const wasApproved = (reviews: Review[], version: string) => reviews.some((r) => r.version === version && r.decision === "approved");
 
 /** The pieces that have a place with an earlier version than the approved one. */
 export const behindSomewhere = (db: DB): { piece: string; places: Place[] }[] =>
-  (db.prepare("SELECT DISTINCT piece FROM publications ORDER BY piece").pluck().all() as string[])
+  publishedSomewhere(db)
     .map((piece) => ({ piece, places: placesOf(db, piece, []).filter((p) => p.state === "behind") }))
     .filter(({ places }) => places.length > 0);
 

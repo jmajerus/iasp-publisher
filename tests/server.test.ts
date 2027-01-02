@@ -154,16 +154,17 @@ describe("the server", () => {
   it("starts from its settings, and closes its database when told to stop", async () => {
     const folder = mkdtempSync(join(tmpdir(), "iasp-publisher-"));
     const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
-      env: { PATH: process.env.PATH, ...ENV, PUBLISHER_DB: join(folder, "essays.db"), PUBLISHER_PORT: "0" },
+      env: { PATH: process.env.PATH, ...ENV, PUBLISHER_DB: join(folder, "essays.db"), PUBLISHER_PORT: "0", PUBLISHER_PUBLIC_PORT: "0", PUBLISHER_TITLE: "Ana's essays" },
       stdio: ["ignore", "ignore", "pipe"],
     });
     try {
       let said = "";
       for await (const chunk of child.stderr) {
         said += chunk;
-        const port = /127\.0\.0\.1:(\d+)/.exec(said)?.[1];
-        if (!port) continue;
+        const [port, open] = ["listening", "public page"].map((name) => new RegExp(`${name} on 127\\.0\\.0\\.1:(\\d+)`).exec(said)?.[1]);
+        if (!port || !open) continue;
         expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200);
+        expect(await (await fetch(`http://127.0.0.1:${open}/`)).text()).toContain("<h1>Ana&#39;s essays</h1>");
         child.kill("SIGTERM");
         break;
       }
@@ -181,9 +182,11 @@ describe("settings", () => {
   it("are read, with defaults that reach this machine only", () => {
     expect(readSettings(ENV)).toEqual({
       site: "essays",
+      title: "essays",
       database: ":memory:",
       host: "127.0.0.1",
       port: 8000,
+      publicPort: null,
       adminKey: ADMIN_KEY,
       authorName: "Ana Example",
       agentKey: null,
