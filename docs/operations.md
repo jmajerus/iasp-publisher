@@ -12,13 +12,15 @@ The commands below need SSH to `authoring` on the container with a key, and pass
 ## Setting one up
 
 1. `npm run deploy -- essay --provision` installs Node and SQLite, and makes the app's user and folders.
-2. Copy `.env.example` to `.env.essay` and fill it in. The database, host and port are the same on every container and don't need setting. Git ignores this file.
+2. Copy `.env.example` to `.env.essay` and fill it in. The database, host and ports are the same on every container and don't need setting. Git ignores this file.
    `PUBLISHER_ADMIN_KEY` is what you sign in with. For agents to reach the instance, set another key as `PUBLISHER_AGENT_KEY`; the same one goes in iasp-mcp's settings for this site. An application such as Concept Clusters gets its own in `PUBLISHER_APP_KEYS`. Make each with `openssl rand -hex 32`.
 3. `npm run deploy -- essay --settings` checks the settings and sends them.
 4. `npm run deploy -- essay` installs the first release.
 5. Open `http://iasp-essay.localdomain:8000` and sign in with the key.
 
 An instance is for the local network only. It needs no public address, and refuses whatever comes through Cloudflare.
+
+The exception is its [public page](../README.md#the-public-page), at `http://iasp-essay.localdomain:8001`. For readers outside to see it, point a public hostname of the Cloudflare tunnel there, with no Access application. Never point one at port 8000.
 
 To sign every browser out, change `PUBLISHER_ADMIN_KEY` and send the settings again.
 

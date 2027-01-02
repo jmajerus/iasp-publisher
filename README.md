@@ -31,7 +31,7 @@ A change to the database is a new entry at the end of `MIGRATIONS` in [`src/db.t
 
 ## Signing in
 
-The app is for the local network, like Concept Clusters' admin. What it publishes is public; the app isn't, and it refuses whatever comes through Cloudflare.
+The app is for the local network, like Concept Clusters' admin. What it publishes is public; the app isn't, and it refuses whatever comes through Cloudflare. Only the [public page](#the-public-page) is for everyone, on a port of its own.
 
 You sign in once in each browser, with the site's key (`PUBLISHER_ADMIN_KEY`). A cookie keeps you signed in for a year, or until you sign out or the key changes. What you save is recorded under `PUBLISHER_AUTHOR_NAME`. See [`src/sign-in.ts`](src/sign-in.ts).
 
@@ -115,6 +115,14 @@ You can still publish, update or unpublish the post in Ghost itself. Then press 
 - **These records are only added to**, like versions. Agents can read where a piece is published (`published`, with the Ghost post's `post_id`), and can't change it.
 
 [`assets/finished.js`](assets/finished.js) makes the text that is copied. It runs in the browser, on iasp-mcp's preview.
+
+## The public page
+
+Port 8001 has one page for everyone, without a sign-in: the pieces that readers can see, by title, each with its summary and links to where it is published. The port answers nothing else, so a public address that leads to it can't reach the app. `PUBLISHER_TITLE` is the page's title.
+
+- **Drafts aren't on it**, nor anything that was taken down. A title and summary come from the version that is public, so a later one gives nothing away.
+- **Addresses on the local network aren't either.** A piece that is only on a wiki there isn't listed.
+- **It gives no dates.** The app knows when a publication was recorded, which for copied pieces isn't when they came out.
 
 ## Agents
 

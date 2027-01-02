@@ -38,9 +38,9 @@ const HEADERS = {
   "x-content-type-options": "nosniff",
 };
 
-const TYPES = { json: "application/json", html: "text/html; charset=utf-8", script: "text/javascript; charset=utf-8" };
+const TYPES = { json: "application/json", html: "text/html; charset=utf-8", script: "text/javascript; charset=utf-8", text: "text/plain; charset=utf-8" };
 
-function send(req: http.IncomingMessage, res: http.ServerResponse, status: number, type: keyof typeof TYPES, body: string, headers: Record<string, string> = {}): void {
+export function send(req: http.IncomingMessage, res: http.ServerResponse, status: number, type: keyof typeof TYPES, body: string, headers: Record<string, string> = {}): void {
   res
     .writeHead(status, { ...HEADERS, "content-type": TYPES[type], "content-length": Buffer.byteLength(body), ...headers })
     .end(req.method === "HEAD" ? undefined : body);
