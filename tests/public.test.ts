@@ -74,12 +74,19 @@ describe("the public page", () => {
     const both = save("both", "# In Both\n");
     publish("both", both, "Wiki", "http://wikijs.localdomain:3000/both");
     publish("both", both);
-    const hosts = ["wikijs.localdomain", "wikijs", "localhost", "wiki.local", "wiki.lan", "wiki.localdomain.", "192.168.1.20", "8.8.8.8", "[fe80::1]"];
+    const hosts = ["wikijs.localdomain", "wikijs", "localhost", "wiki.localhost", "ana:hunter2@e.example", "ana@e.example", "wiki.local", "wiki.lan", "wiki.localdomain.", "192.168.1.20", "8.8.8.8", "[fe80::1]"];
     hosts.forEach((host, i) => publish(`inside-${i}`, save(`inside-${i}`, `# Inside ${i}\n`), "Wiki", `http://${host}:3000/x`));
     const page = await listing();
     expect(page).toContain('<a href="https://e.example/both/">In Both</a>');
     expect(page).toContain("1 piece.");
-    for (const inside of ["Inside", "Wiki", "3000", "local"]) expect(page).not.toContain(inside);
+    for (const inside of ["Inside", "hunter2", "ana@", "Wiki", "3000", "local"]) expect(page).not.toContain(inside);
+  });
+
+  it("doesn't show the app's own name for a piece without a title", async () => {
+    publish("kept-name", save("kept-name", "Only text.\n"), "Ghost", "https://e.example/p/1/");
+    const page = await listing();
+    expect(page).toContain('<a href="https://e.example/p/1/">Untitled</a>');
+    expect(page).not.toContain("kept-name");
   });
 
   it("files titles as a library does", async () => {

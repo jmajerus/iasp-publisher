@@ -13,11 +13,11 @@ import { summaryOf, titleOf } from "./title.js";
  * answers, so the address that leads there from outside can't reach the app itself.
  */
 
-/** Whether readers anywhere can open it. A place can be a wiki on the local network, which this page doesn't tell of. */
+/** Whether readers anywhere can open it. This page doesn't tell of a wiki on the local network, nor a sign-in that is in an address. */
 function isPublic(place: Place): place is Place & { version: string; url: string } {
   if (place.version === null || place.url === null) return false;
-  const { hostname } = new URL(place.url);
-  return !hostname.startsWith("[") && !isIP(hostname) && /\.(?!(?:localdomain|local|lan|home|internal|arpa)\.?$)[^.]+\.?$/.test(hostname);
+  const { hostname, username, password } = new URL(place.url);
+  return !username && !password && !hostname.startsWith("[") && !isIP(hostname) && /\.(?!(?:localdomain|localhost|local|lan|home|internal|arpa)\.?$)[^.]+\.?$/.test(hostname);
 }
 
 /** A title as a library files it, without the article before it. */
@@ -30,7 +30,7 @@ function listed(db: DB) {
       const places = placesOf(db, piece, []).filter(isPublic).sort((a, b) => Number(b.main) - Number(a.main));
       if (!places.length) return [];
       const { source } = getVersion(db, piece, places[0].version)!;
-      return [{ title: titleOf(source) ?? piece, summary: summaryOf(source), places }];
+      return [{ title: titleOf(source) ?? "Untitled", summary: summaryOf(source), places }];
     })
     .sort((a, b) => filed(a.title).localeCompare(filed(b.title), "en", { numeric: true, ignorePunctuation: true }));
 }
